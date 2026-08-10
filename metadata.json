@@ -1,0 +1,6 @@
+{
+  "name": "Lando Norris — Formula 1 Driver",
+  "description": "2025 McLaren Formula 1 Driver Lando Norris official hub featuring race wins, exclusive merch, and interactive 3D WebGL experiences.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
