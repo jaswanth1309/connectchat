@@ -1,0 +1,7 @@
+target
+.env*
+.git
+.idea
+public
+node_modules
+.vercel

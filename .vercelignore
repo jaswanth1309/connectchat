@@ -1,0 +1,11 @@
+src/
+.mvn/
+pom.xml
+mvnw*
+Dockerfile
+.git/
+.env*
+target/
+*.md
+billing-service/
+patient-service/
