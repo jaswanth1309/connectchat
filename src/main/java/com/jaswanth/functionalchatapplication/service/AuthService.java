@@ -91,6 +91,7 @@ public class AuthService {
         return "User registered successfully";
     }
 
+    @Transactional
     public AuthResponse refreshToken(RefreshRequest request) {
 
         RefreshToken refreshToken = refreshTokenRepo.findByToken(request.getRefreshToken())

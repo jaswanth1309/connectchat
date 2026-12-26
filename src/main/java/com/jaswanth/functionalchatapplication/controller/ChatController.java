@@ -29,6 +29,15 @@ public class ChatController {
         orchestrationService.processPrivateMessage(principal.getName(), chatMessage);
     }
 
+    @MessageMapping("/typing")
+    public void typing(ReadReceipt request, Principal principal) {
+        String receiver = request.getReceiver();
+        if (receiver != null && receiver.matches("[a-zA-Z0-9_]{4,20}")) {
+            messagingTemplate.convertAndSendToUser(receiver, "/queue/typing",
+                    java.util.Map.of("sender", principal.getName()));
+        }
+    }
+
     @MessageMapping("/read-messages")
     public void markMessageAsRead(ReadReceipt readReceipt, Principal principal) {
         readReceipt.setReceiver(principal.getName());

@@ -22,7 +22,7 @@ public class ChatOrchestrationService {
     private final UserRepo userRepo;
 
     @Transactional
-    public void processPrivateMessage(String sender, ChatMessage chatMessage) {
+    public Message processPrivateMessage(String sender, ChatMessage chatMessage) {
 
         log.info("Processing message from {} to {}", sender, chatMessage.getReceiver());
         if (sender.equals(chatMessage.getReceiver())) {
@@ -42,8 +42,15 @@ public class ChatOrchestrationService {
             log.info("Message delivered to {}", chatMessage.getReceiver());
         }
 
-        messagingTemplate.convertAndSendToUser(chatMessage.getReceiver(), "/queue/messages", savedMessage);
-
-        log.info("Realtime message sent to {}", chatMessage.getReceiver());
+        // Publish only committed messages, including the server id for the sending tab.
+        Message result = savedMessage;
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override public void afterCommit() {
+                        messagingTemplate.convertAndSendToUser(result.getReceiver(), "/queue/messages", result);
+                        messagingTemplate.convertAndSendToUser(sender, "/queue/messages", result);
+                    }
+                });
+        return result;
     }
 }

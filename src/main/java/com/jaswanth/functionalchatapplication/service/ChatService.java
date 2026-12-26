@@ -43,7 +43,9 @@ public class ChatService {
 
     @Transactional
     public void markMessagesAsRead(String sender, String receiver) {
-        List<Message> messages = repo.findBySenderAndReceiverAndStatus(sender, receiver, MessageStatus.DELIVERED);
+        List<Message> messages = new java.util.ArrayList<>(
+            repo.findBySenderAndReceiverAndStatus(sender, receiver, MessageStatus.DELIVERED));
+        messages.addAll(repo.findBySenderAndReceiverAndStatus(sender, receiver, MessageStatus.SENT));
         messages.forEach(message -> message.setStatus(MessageStatus.READ));
         repo.saveAll(messages);
     }

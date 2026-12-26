@@ -24,6 +24,22 @@ import java.util.Set;
 @Tag(name = "Message APIs")
 public class MessageController {
     private final ChatService service;
+    private final com.jaswanth.functionalchatapplication.service.ChatOrchestrationService orchestration;
+    private final ChatController receipts;
+
+    @org.springframework.web.bind.annotation.PostMapping
+    public Message send(@jakarta.validation.Valid @org.springframework.web.bind.annotation.RequestBody
+                        com.jaswanth.functionalchatapplication.dto.ChatMessage body, Principal principal) {
+        return orchestration.processPrivateMessage(principal.getName(), body);
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/read")
+    public ResponseEntity<Void> read(@org.springframework.web.bind.annotation.RequestBody
+                                      com.jaswanth.functionalchatapplication.dto.ReadReceipt body, Principal principal) {
+        receipts.markMessageAsRead(body, principal);
+        return ResponseEntity.noContent().build();
+    }
+
     private final OnlineUserService onlineUserService;
 
     @Operation(summary = "Get chat history", description = "Returns conversation messages between authenticated user and receiver")
