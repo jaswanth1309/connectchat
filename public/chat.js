@@ -230,11 +230,12 @@ function skeletonRows(n){
 function renderChatList(){
   const q = (document.getElementById('globalSearch').value||'').toLowerCase();
   const list = state.conversations.filter(c=> !q || c.otherUser.toLowerCase().includes(q)||(c.lastMessage||"").toLowerCase().includes(q));
+  if(q&&!list.length){chatListEl.innerHTML='<div class="rp-empty" style="margin:12px">No matching conversations. Use New chat to find a username.</div>';return}
   if(list.length===0){ chatListEl.innerHTML = `<div class="rp-empty" style="margin:12px;">No conversations yet. Start one with “New chat”.</div>`; return; }
   chatListEl.innerHTML = list.map(c=>{
     const online = state.onlineUsers.has(c.otherUser);
     const active = state.activeChat === c.otherUser;
-    return `<div class="chat-item ${active?'active':''}" data-user="${escapeHtml(c.otherUser)}">
+    return `<div role="button" tabindex="0" class="chat-item ${active?'active':''}" data-user="${escapeHtml(c.otherUser)}">
       <div class="avatar" data-avatar="${escapeHtml(c.otherUser)}">${online?'<div class="online-dot"></div>':''}</div>
       <div class="chat-item-body">
         <div class="chat-item-top">
@@ -282,7 +283,9 @@ async function openChat(username){
     if(!res.ok) throw new Error('Could not load message history.');
     const msgs = await res.json();
     if(state.activeChat!==username)return;
-    state.messages[username]=msgs;
+    const ids=new Set(msgs.map(m=>m.id));
+    const arrived=(state.messages[username]||[]).filter(m=>!ids.has(m.id));
+    state.messages[username]=msgs.concat(arrived);
     sendRead(username);
     renderMessages();
   }catch(e){
@@ -345,9 +348,28 @@ async function pollPresence(){
     const res = await api('/users/online');
     if(res.ok){
       const list = await res.json();
-      state.onlineUsers = new Set(list);
-      renderChatList();
-      if(state.activeChat) updateHeaderStatus();
+      const online = new Set(list);
+      if (online.size===state.onlineUsers.size && list.every(name=>state.onlineUsers.has(name)))return;
+      state.onlineUsers=online;
+      // Presence updates should preserve focus, scroll position and pending clicks.
+      chatListEl.querySelectorAll('[data-avatar]').forEach(avatar=>{
+        const dot=avatar.querySelector('.online-dot');
+        if(online.has(avatar.dataset.avatar)){
+          if(!dot){
+            const badge=document.createElement('div');
+            badge.className='online-dot';avatar.append(badge);
+          }
+        }else dot?.remove();
+      });
+      if(state.activeChat){
+        updateHeaderStatus();
+        const panel=by('rpContent').querySelector('.status');
+        if(panel){
+          const available=online.has(state.activeChat);
+          panel.textContent=available?'Online':'Offline';
+          panel.style.color=available?'var(--success)':'var(--text-2)';
+        }
+      }
     }
   }catch(e){ /* silent - presence is best-effort */ }
 }
@@ -585,10 +607,11 @@ async function doUserSearch(kw){
   box.innerHTML = skeletonRows(3);
   try{
     const res = await api('/users/search?keyword='+encodeURIComponent(kw));
-    const users = res.ok ? await res.json() : [];
+    if(!res.ok)throw Error('Please retry in a moment.');
+    const users = await res.json();
     if(by('userSearchInput').value.trim()!==kw)return;
     if(users.length===0){ box.innerHTML = `<div class="rp-empty">No users found.</div>`; return; }
-    box.innerHTML = users.map(u=>`<div class="result-item" data-user="${escapeHtml(u.username)}">
+    box.innerHTML = users.map(u=>`<div role="button" tabindex="0" class="result-item" data-user="${escapeHtml(u.username)}">
       <div class="avatar sm" data-avatar="${escapeHtml(u.username)}"></div>
       <div style="flex:1;">${escapeHtml(u.username)}</div>
       ${u.online?'<span class="online-dot" style="position:static;border:none;"></span>':''}
@@ -623,6 +646,9 @@ function renderCmdk(){
 }
 document.addEventListener('keydown', e=>{
   if(!state.me)return;
+  if((e.key==='Enter'||e.key===' ')&&e.target.matches('[role="button"][data-user]')){
+    e.preventDefault();e.target.click();return;
+  }
   if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='k'){
     e.preventDefault();
     renderCmdk();
