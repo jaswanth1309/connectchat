@@ -30,4 +30,5 @@ public class Message {
     private Instant timestamp;
     @Enumerated(EnumType.STRING)
     private MessageStatus status;
+    private Long replyToId;
 }

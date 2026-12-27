@@ -18,9 +18,20 @@ import java.util.List;
 public class ChatService {
 
     private final MessageRepo repo;
+    private final ConversationService conversations;
 
     public Message save(String sender, ChatMessage chatMessage) {
+        Long reply = chatMessage.getReplyToId();
+        if (reply != null) {
+            String receiver = chatMessage.getReceiver();
+            repo.findById(reply)
+                    .filter(m -> (sender.equals(m.getSender()) && receiver.equals(m.getReceiver()))
+                            || (sender.equals(m.getReceiver()) && receiver.equals(m.getSender())))
+                    .orElseThrow(() -> new com.jaswanth.functionalchatapplication.exception.ResourceNotFoundException(
+                            "Original message not found in this chat"));
+        }
         Message message = Message.builder()
+                .replyToId(reply)
                 .sender(sender)
                 .receiver(chatMessage.getReceiver())
                 .content(chatMessage.getContent())
@@ -42,11 +53,23 @@ public class ChatService {
     }
 
     @Transactional
-    public void markMessagesAsRead(String sender, String receiver) {
-        List<Message> messages = new java.util.ArrayList<>(
-            repo.findBySenderAndReceiverAndStatus(sender, receiver, MessageStatus.DELIVERED));
-        messages.addAll(repo.findBySenderAndReceiverAndStatus(sender, receiver, MessageStatus.SENT));
-        messages.forEach(message -> message.setStatus(MessageStatus.READ));
-        repo.saveAll(messages);
+    public void markMessagesAsRead(String sender, String receiver, Long throughId) {
+        // Older clients didn't include the highest visible id.
+        long limit = throughId == null ? Long.MAX_VALUE : throughId;
+        conversations.updateUnreadCount(sender, receiver, () -> {
+            repo.markRead(sender, receiver, limit, MessageStatus.READ);
+            return Math.toIntExact(repo.countBySenderAndReceiverAndStatusNot(sender, receiver, MessageStatus.READ));
+        });
+    }
+
+    @Transactional
+    public java.util.Map<String, Long> deliverPending(String receiver) {
+        List<Message> pending = repo.findByReceiverAndStatus(receiver, MessageStatus.SENT);
+        java.util.Map<String, Long> through = new java.util.HashMap<>();
+        if (!pending.isEmpty()) {
+            repo.deliver(pending.stream().map(Message::getId).toList(), MessageStatus.SENT, MessageStatus.DELIVERED);
+            for (Message message : pending) through.merge(message.getSender(), message.getId(), Long::max);
+        }
+        return through;
     }
 }

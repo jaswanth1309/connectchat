@@ -10,6 +10,7 @@ import com.jaswanth.functionalchatapplication.dto.RegisterRequest;
 import com.jaswanth.functionalchatapplication.entity.User;
 
 import com.jaswanth.functionalchatapplication.exception.UserAlreadyExistsException;
+import com.jaswanth.functionalchatapplication.exception.InvalidTokenException;
 import com.jaswanth.functionalchatapplication.repo.RefreshTokenRepo;
 import com.jaswanth.functionalchatapplication.repo.UserRepo;
 import com.jaswanth.functionalchatapplication.security.JwtService;
@@ -23,7 +24,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 
 @Service
@@ -36,8 +36,7 @@ public class AuthService {
     private final UserRepo userRepo;
     private final PasswordEncoder passwordEncoder;
     private final RefreshTokenRepo refreshTokenRepo;
-    @Transactional
-    public AuthResponse login(LoginRequest request) {
+    public void verifyLogin(LoginRequest request) {
 
         log.info("Login attempt for user: {}", request.getUsername());
 
@@ -46,7 +45,11 @@ public class AuthService {
             throw new BadCredentialsException("Please login using Google");
         }
         authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(request.getUsername(), request.getPassword()));
-        refreshTokenRepo.deleteByUsername(request.getUsername());
+    }
+
+    @Transactional
+    public AuthResponse login(LoginRequest request) {
+        verifyLogin(request);
         String accessToken = jwtService.generateToken(request.getUsername());
         String refreshTokenValue = jwtService.generateRefreshToken();
 
@@ -67,6 +70,7 @@ public class AuthService {
     }
     public void logout(String refreshToken) {
 
+        if (refreshToken == null || refreshToken.startsWith("web:")) return;
         refreshTokenRepo.findByToken(refreshToken).ifPresent(refreshTokenRepo::delete);
     }
 
@@ -94,11 +98,14 @@ public class AuthService {
     @Transactional
     public AuthResponse refreshToken(RefreshRequest request) {
 
+        if (request.getRefreshToken() == null || request.getRefreshToken().startsWith("web:")) {
+            throw new InvalidTokenException("Invalid refresh token");
+        }
         RefreshToken refreshToken = refreshTokenRepo.findByToken(request.getRefreshToken())
-                .orElseThrow(() -> new RuntimeException("Invalid refresh token"));
+                .orElseThrow(() -> new InvalidTokenException("Invalid refresh token"));
 
         if (refreshToken.getExpiryDate().isBefore(Instant.now())) {
-            throw new RuntimeException("Refresh token expired");
+            throw new InvalidTokenException("Refresh token expired");
         }
 
         String newAccessToken = jwtService.generateToken(refreshToken.getUsername());

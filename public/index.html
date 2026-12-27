@@ -148,8 +148,8 @@ input,textarea{font-family:inherit;}
 .messages{flex:1;overflow-y:auto;padding:var(--sp4);display:flex;flex-direction:column;gap:2px;}
 .date-sep{text-align:center;margin:var(--sp3) 0;position:relative;}
 .date-sep span{background:var(--card);color:var(--text-2);font-size:11.5px;font-weight:600;padding:4px 12px;border-radius:20px;}
-.msg-row{display:flex;margin-bottom:10px;animation:fadeSlide .25s ease;}
-@keyframes fadeSlide{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:translateY(0);}}
+.msg-row{display:flex;margin-bottom:10px;}
+
 .msg-row.out{justify-content:flex-end;}
 .bubble{max-width:65%;padding:10px 14px;border-radius:var(--radius);font-size:15px;line-height:1.5;position:relative;
   box-shadow:var(--shadow-sm);word-wrap:break-word;}
@@ -225,6 +225,7 @@ input,textarea{font-family:inherit;}
 </style>
 <link rel="icon" href="/logo.svg">
 <link rel="stylesheet" href="/landing.css">
+<link rel="stylesheet" href="/conversation.css">
 <meta name="description" content="ConnectChat by Jaswanth Ravilla. Chat in real time with private messaging, presence, voice notes and saved conversations.">
 </head>
 <body>
@@ -273,7 +274,7 @@ input,textarea{font-family:inherit;}
   <button class="btn-primary" id="authSubmit">Sign in to ConnectChat</button>
   <div class="hint" id="registerHint" hidden>Use 4–20 letters, numbers or underscores for your username. Your password needs 8 or more characters with uppercase, lowercase, a digit and one of @$!%*?&amp;.</div>
   <div class="or">or continue with</div><button type="button" class="guest" id="guest"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M15 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM3 21v-2a6 5 0 0 1 6-5h4a6 5 0 0 1 6 5v2M20 6v6m-3-3h6"/></svg> &nbsp; Continue as guest</button>
-  <div class="hint">Guest accounts have a random username. Keep this tab open for access. Messages are saved on the server. <a href="/#preview">View preview</a></div>
+  <div class="hint">Stay signed in on this device until you log out. Guest access lasts for this tab. Chats are saved to your account. <a href="/#preview">View preview</a></div>
  </form></div>
 </div>
 <div id="app">
@@ -320,19 +321,50 @@ input,textarea{font-family:inherit;}
         <div class="avatar" id="headerAvatar"></div>
         <div class="chat-header-info">
           <div class="chat-header-name" id="headerName">—</div>
-          <div class="chat-header-status" id="headerStatus">offline</div>
+          <div class="chat-header-status" id="headerStatus" aria-live="polite">offline</div>
         </div>
         <div class="chat-header-actions">
           <button class="icon-btn" title="Record voice note" id="voiceBtn"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M9 6a3 3 0 1 1 6 0v5a3 3 0 1 1-6 0V6ZM5 10v1a7 7 0 0 0 14 0v-1m-7 8v4"/></svg></button><button class="icon-btn" id="findChat" title="Search in chat"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></button>
         </div>
       </div>
-      <div class="inline-search" id="inlineSearch" hidden><input type="search" id="findText" placeholder="Search in this chat"></div><div class="messages" id="messages"></div>
+      <div class="inline-search" id="inlineSearch" hidden><input type="search" id="findText" placeholder="Search in this chat"></div><div class="messages" id="messages" role="log" aria-label="Messages"></div>
+      <div class="emoji-menu" id="emojiMenu" hidden></div><input type="file" id="filePicker" accept="image/jpeg,image/png,image/webp,image/gif,audio/webm,audio/ogg,audio/mp4,audio/wav,audio/mpeg,application/pdf,text/plain" hidden><div class="composer">
       <div class="typing-row" id="typingRow" style="display:none;">
         <span id="typingName"></span> is typing
         <div class="typing-dots"><span></span><span></span><span></span></div>
       </div>
-      <div class="emoji-menu" id="emojiMenu" hidden></div><input type="file" id="filePicker" accept="image/jpeg,image/png,image/webp,image/gif,audio/webm,audio/ogg,audio/mp4,audio/wav,audio/mpeg,application/pdf,text/plain" hidden><div class="composer">
-        <div class="composer-inner">
+
+        <div class="composer-box">
+          <div id="peek" aria-hidden="true">
+            <svg viewBox="0 0 102 72" fill="none">
+              <defs>
+                <radialGradient id="gold" cx=".42" cy=".23" r=".77">
+                  <stop stop-color="#fffbb7"/><stop offset=".45" stop-color="#ffdc4d"/><stop offset=".85" stop-color="#ffa51b"/><stop offset="1" stop-color="#f6840a"/>
+                </radialGradient>
+                <radialGradient id="blush"><stop stop-color="#ff5353"/><stop offset="1" stop-color="#ff5353" stop-opacity="0"/></radialGradient>
+                <linearGradient id="eyes" x2="0" y2="1"><stop stop-color="#643b29"/><stop offset="1" stop-color="#1b0c17"/></linearGradient>
+              </defs>
+              <g class="spark">
+                <path d="M11 18q0 8 7 9-7 1-7 9-1-8-8-9 7-1 8-9M89 38q1 7 8 8-7 1-8 8-1-7-7-8 6-1 7-8" fill="#ffd34a"/>
+                <path d="M75 14l4-7M81 19l7-4M68 10l1-6" stroke="#79c5ff" stroke-width="3" stroke-linecap="round"/>
+              </g>
+              <path d="M26 64a30 30 0 1 1 50 0Z" fill="url(#gold)"/>
+              <ellipse cx="33" cy="49" rx="10" ry="7" fill="url(#blush)"/><ellipse cx="69" cy="49" rx="10" ry="7" fill="url(#blush)"/>
+              <g class="peek-eyes">
+                <path d="M33 29q4-5 9-2m17 0q5-3 9 2" stroke="#8c4821" stroke-width="2.3" stroke-linecap="round"/>
+                <g fill="url(#eyes)"><ellipse cx="38" cy="39" rx="5.5" ry="6.6"/><ellipse cx="64" cy="39" rx="5.5" ry="6.6"/></g>
+                <g fill="#fff"><circle cx="36.4" cy="36.7" r="2"/><circle cx="62.4" cy="36.7" r="2"/></g>
+              </g>
+              <path d="M41 48q10 3 20 0c0 14-20 14-20 0" fill="#531d24"/><path d="M44 55q7-6 14 0-7 7-14 0" fill="#ff7380"/>
+              <g fill="url(#gold)"><rect x="20" y="56" width="20" height="14" rx="7"/><rect x="62" y="56" width="20" height="14" rx="7"/></g>
+              <path d="M27 66v3m6-3v3m36-3v3m6-3v3" stroke="#d48012" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div id="replyPreview" hidden>
+            <button id="replySource" class="quote" type="button" aria-label="Go to original message"></button>
+            <button id="cancelReply" class="icon-btn" type="button" aria-label="Cancel reply">×</button>
+          </div>
+          <div class="composer-inner">
           <button class="icon-btn" id="emojiBtn" title="Emoji">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
           </button>
@@ -343,6 +375,7 @@ input,textarea{font-family:inherit;}
           <button class="send-btn" aria-label="Send message" id="sendBtn">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
           </button>
+          </div>
         </div>
       </div>
     </div>
@@ -376,6 +409,6 @@ input,textarea{font-family:inherit;}
 <dialog id="mediaBox"><button id="closeViewer" aria-label="Close attachment">×</button><div id="viewer"></div></dialog>
 <div id="toasts" role="status"></div>
 
-<script src="/chat.js"></script>
+<script src="/chat.js?v=2"></script>
 </body>
 </html>

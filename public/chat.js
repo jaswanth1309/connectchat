@@ -13,19 +13,23 @@ const state = {
   accessToken:null, refreshToken:null, me:null,
   conversations:[], activeChat:null, messages:Object.create(null), // messages[username] = array
   onlineUsers:new Set(), stomp:null, wsConnected:false,
-  authMode:'login'
+  authMode:'login', guest:false, inChat:false, reply:null
 };
 
 /* ---------------- helpers ---------------- */
 function initials(name){ return (name||'?').slice(0,2).toUpperCase(); }
 function avatarColor(name){
-  const colors=['#2563EB','#7C3AED','#0EA5E9','#22C55E','#F59E0B','#EF4444','#EC4899'];
+  const colors=['#22C55E','#7C3AED','#0EA5E9','#4166FF','#F59E0B','#EF4444','#EC4899'];
   let h=0; for(const c of (name||'')) h = (h*31 + c.charCodeAt(0))>>>0;
   return colors[h % colors.length];
 }
+function avatarGradient(name){
+  const color=avatarColor(name);
+  return 'linear-gradient(135deg,'+color+','+(color==='#4166FF'?'#2940be':'#1e293b')+')';
+}
 function renderAvatar(el,name){
   el.textContent = initials(name);
-  el.style.background = `linear-gradient(135deg, ${avatarColor(name)}, #1e293b)`;
+  el.style.background=avatarGradient(name);
 }
 function toast(msg, type){
   const t = document.createElement('div');
@@ -51,39 +55,71 @@ async function api(path, opts={}, retry=true){
   const headers = Object.assign({'Content-Type':'application/json'}, opts.headers||{});
   if(opts.body instanceof FormData)delete headers['Content-Type'];
   if(state.accessToken) headers['Authorization'] = 'Bearer ' + state.accessToken;
+  const sentToken=state.accessToken;
   let res;
   try{
     res = await fetch(API_BASE+path, Object.assign({}, opts, {headers}));
   }catch(e){
     throw new Error('Could not reach the backend at '+API_BASE+'. Check that it is running and reachable from your browser.');
   }
-  if(res.status === 401 && retry && state.refreshToken){
-    const ok = await tryRefresh();
-    if(ok)return api(path, opts, false);
-    if(state.me&&res.status===401){sessionStorage.removeItem(sessionKey);location.replace('/auth')}
+  if(res.status===401 && retry && state.me){
+    if(sentToken!==state.accessToken || await tryRefresh())return api(path,opts,false);
+    throw Error('Trying to reconnect…');
   }
   return res;
 }
-async function refreshSession(){
-  try{
-    const res = await fetch(API_BASE+'/auth/refresh', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({refreshToken: state.refreshToken})
-    });
-    if(!res.ok) return false;
-    const data = await res.json();
-    if(data.accessToken){ state.accessToken = data.accessToken; if(data.refreshToken) state.refreshToken = data.refreshToken; saveSession();return true; }
-    return false;
-  }catch(e){ return false; }
-}
 
-/* ---------------- AUTH ---------------- */
-
+/* Registered sessions use a first-party HttpOnly cookie. Keep guest demos tab-local. */
 const one=s=>document.querySelector(s);
 const all=s=>document.querySelectorAll(s);
 const sessionKey='cc-session-v1';
+const rememberedKey='cc-device-active';
+const sessionBase=(['localhost','127.0.0.1'].includes(location.hostname)?API_BASE:'')+'/auth/session/';
+async function device(action,body={}){
+  return fetch(sessionBase+action,{method:'POST',credentials:'include',cache:'no-store',
+    headers:{'Content-Type':'application/json','X-ConnectChat':'web'},
+    body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+}
 function saveSession(){
-  sessionStorage.setItem(sessionKey,JSON.stringify({accessToken:state.accessToken, refreshToken:state.refreshToken, me:state.me}));
+  if(state.guest){
+    sessionStorage.setItem(sessionKey,JSON.stringify({me:state.me,accessToken:state.accessToken,refreshToken:state.refreshToken,guest:true}));
+  }else{
+    sessionStorage.removeItem(sessionKey);
+    // Only a launch hint. Authentication is always checked on the server.
+    if(!localStorage.getItem(rememberedKey))localStorage.setItem(rememberedKey,randomHex(8));
+  }
+}
+function leaveAccount(){
+  if(!state.guest)localStorage.removeItem(rememberedKey);
+  state.me=null;state.accessToken=null;state.refreshToken=null;
+  sessionStorage.removeItem(sessionKey);
+  socket?.close();
+  location.replace('/auth');
+}
+window.addEventListener('storage',e=>{
+  if(e.key===rememberedKey && state.me && !state.guest && e.newValue!==e.oldValue)location.reload();
+});
+let refreshRetry;
+async function refreshSession(){
+  try{
+    const res=state.guest?await fetch(API_BASE+'/auth/refresh',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({refreshToken:state.refreshToken})
+    }):await device('restore');
+    if(res.status===401){leaveAccount();return false}
+    if(!res.ok)throw Error();
+    const data=await res.json();
+    if(!state.me||!data.accessToken)return false;
+    if(data.me&&data.me!==state.me){location.reload();return false}
+    state.accessToken=data.accessToken;
+    if(state.guest)state.refreshToken=data.refreshToken;
+    saveSession();
+    clearTimeout(refreshRetry);
+    return true;
+  }catch{
+    clearTimeout(refreshRetry);
+    refreshRetry=setTimeout(async()=>{if(state.me&&await tryRefresh()){connectWS();syncChats()}},5000);
+    return false;
+  }
 }
 function toggleTheme(write=true) {
   if(write) localStorage.setItem('cc-theme',document.documentElement.classList.contains('light')?'dark':'light');
@@ -159,11 +195,12 @@ async function authenticate(guest=false){
       const reg=await api('/auth/register',opts,false);
       if(!reg.ok)throw Error(reg.status===409?'That username is already taken.':'Unable to create an account. Please try again.');
     }
-    const res=await api('/auth/login',opts,false);
+    const res=guest?await api('/auth/login',opts,false):await device('login',{username,password});
     if(!res.ok)throw Error('Could not sign in. Check your username and password.');
     const data=await res.json();
-    if(!data.accessToken || !data.refreshToken)throw Error('No session returned. Please retry.');
-    state.me=username;state.accessToken=data.accessToken;state.refreshToken=data.refreshToken;
+    if(!data.accessToken || (guest&&!data.refreshToken))throw Error('No session returned. Please retry.');
+    state.guest=guest;state.me=username;state.accessToken=data.accessToken;state.refreshToken=data.refreshToken||null;
+    if(!guest)localStorage.setItem(rememberedKey,randomHex(8));
     by('authPassword').value='';
     enterApp();
   }catch(error){by('authError').textContent=error.message;by('authError').style.display='block'}
@@ -171,22 +208,41 @@ async function authenticate(guest=false){
 }
 by('authForm').onsubmit=e=>{e.preventDefault();authenticate()};
 by('guest').onclick=()=>authenticate(true);
-function boot(){
+async function boot(){
   const path=location.pathname;
+  let old;
+  try{old=JSON.parse(sessionStorage.getItem(sessionKey))}catch{}
+  if(old?.refreshToken && (old.guest || /^Guest_[0-9a-f]{10}$/.test(old.me))){
+    state.guest=true;state.me=old.me;state.accessToken=old.accessToken;state.refreshToken=old.refreshToken;
+    enterApp();return;
+  }
+  if(old?.refreshToken || localStorage.getItem(rememberedKey) || path==='/chat'){
+    const progress=document.createElement('p');
+    progress.className='rp-empty';progress.style.marginTop='35vh';progress.textContent='Opening your chats…';
+    document.body.append(progress);
+    try{
+      let res=old?.refreshToken&&!localStorage.getItem(rememberedKey)
+        ?await device('upgrade',{refreshToken:old.refreshToken}):await device('restore');
+      if(res.ok){
+        const data=await res.json();
+        if(!data.me||!data.accessToken)throw Error();
+        progress.remove();state.me=data.me;state.accessToken=data.accessToken;enterApp();return;
+      }
+      if(res.status!==401)throw Error();
+      sessionStorage.removeItem(sessionKey);localStorage.removeItem(rememberedKey);
+      progress.remove();
+    }catch{
+      progress.textContent='Connection interrupted. Retrying…';
+      setTimeout(()=>{progress.remove();boot()},4500);return;
+    }
+  }
   if(!['/auth','/register','/chat'].includes(path)){
     document.body.className='landing';by('home').hidden=false;
     if(location.hash)by(location.hash.slice(1))?.scrollIntoView();
     return;
   }
-  let session;
-  try{session=JSON.parse(sessionStorage.getItem(sessionKey))}catch{}
-  if(session?.me&&session?.accessToken&&session?.refreshToken){
-    state.me=session.me;state.accessToken=session.accessToken;state.refreshToken=session.refreshToken;enterApp();
-  }else{
-    document.body.className='account';by('authScreen').hidden=false;setAuthMode(path==='/register'?'register':'login');
-  }
+  document.body.className='account';by('authScreen').hidden=false;setAuthMode(path==='/register'?'register':'login');
 }
-
 
 /* ---------------- ENTER APP ---------------- */
 function enterApp(){
@@ -203,9 +259,13 @@ function enterApp(){
   setInterval(pollPresence, 8000);
 }
 
-document.getElementById('logoutBtn').onclick = async ()=>{
-  try{ await api('/auth/logout', {method:'POST', body: JSON.stringify({refreshToken: state.refreshToken})}); }catch(e){}
-  state.me=null;socket?.close();sessionStorage.removeItem(sessionKey);location.replace('/auth');
+document.getElementById('logoutBtn').onclick=async()=>{
+  try{
+    const res=state.guest?await api('/auth/logout',{method:'POST',body:JSON.stringify({refreshToken:state.refreshToken})},false)
+      :await device('logout');
+    if(!res.ok&&res.status!==401)throw Error();
+    leaveAccount();
+  }catch{toast('Unable to sign out. Check your connection and retry.','error')}
 };
 
 /* ---------------- CONVERSATIONS ---------------- */
@@ -259,7 +319,7 @@ function renderAvatarKeepChildren(el,name){
   el.textContent='';
   el.textContent=initials(name);
   el.insertAdjacentHTML('beforeend', kids);
-  el.style.background = `linear-gradient(135deg, ${avatarColor(name)}, #1e293b)`;
+  el.style.background=avatarGradient(name);
 }
 function escapeHtml(s){ return (s||'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
@@ -267,7 +327,13 @@ document.getElementById('globalSearch').addEventListener('input', renderChatList
 
 /* ---------------- OPEN A CHAT ---------------- */
 async function openChat(username){
-  if(state.activeChat!==username){msgInput.value='';by('findText').value='';by('inlineSearch').hidden=true;by('emojiMenu').hidden=true;by('typingRow').style.display='none'}
+  if(state.activeChat===username && displayedUser===username){syncChats();return}
+  if(state.activeChat!==username){
+    if(state.activeChat)changeView(null);chooseReply(null,false);
+    msgInput.value='';msgInput.style.height='auto';by('findText').value='';
+    by('inlineSearch').hidden=true;by('emojiMenu').hidden=true;by('typingRow').style.display='none';
+    displayedUser=null;rows.clear();
+  }
   state.activeChat=username;
   document.getElementById('emptyState').style.display='none';
   document.getElementById('chatPane').style.display='flex';
@@ -277,19 +343,21 @@ async function openChat(username){
   updateHeaderStatus();
   renderChatList();
   renderRightPanel(username);
-  document.getElementById('messages').innerHTML = skeletonMessages();
+  if(state.messages[username]?.length)renderMessages({goToEnd:true});
+  else thread.innerHTML=skeletonMessages();
+  changeView(username);pollPresence();
   try{
     const res = await api('/messages/history?receiver='+encodeURIComponent(username));
     if(!res.ok) throw new Error('Could not load message history.');
     const msgs = await res.json();
     if(state.activeChat!==username)return;
-    const ids=new Set(msgs.map(m=>m.id));
-    const arrived=(state.messages[username]||[]).filter(m=>!ids.has(m.id));
-    state.messages[username]=msgs.concat(arrived);
-    sendRead(username);
+    mergeHistory(username,msgs);
     renderMessages();
   }catch(e){
-    document.getElementById('messages').innerHTML = `<div class="rp-empty">${escapeHtml(e.message)}</div>`;
+    if(state.activeChat!==username)return;
+    if(state.messages[username]?.length){toast('Unable to sync. Showing saved chats.');return}
+    thread.innerHTML='<div class="rp-empty">Could not load chat. <button id="reloadChat">Retry</button></div>';
+    by('reloadChat').onclick=()=>openChat(username);
   }
 }
 function skeletonMessages(){
@@ -303,41 +371,206 @@ function skeletonMessages(){
 function updateHeaderStatus(){
   const online = state.onlineUsers.has(state.activeChat);
   const el = document.getElementById('headerStatus');
-  el.textContent = online ? 'Online' : 'Offline';
-  el.className = 'chat-header-status' + (online ? ' online' : '');
+  el.textContent=state.inChat?'In this chat':online?'Online':'Offline';
+  el.className='chat-header-status'+(online||state.inChat?' online':'');
+  by('headerAvatar').classList.toggle('active',online||state.inChat);
 }
 document.getElementById('backBtn').onclick = ()=>{
+  changeView(null);chooseReply(null,false);displayedUser=null;rows.clear();thread.replaceChildren();
   document.getElementById('app').classList.remove('mobile-chat-open');state.activeChat=null;by('chatPane').style.display='none';by('emptyState').style.display='flex';renderChatList();
 };
 
 /* ---------------- RENDER MESSAGES ---------------- */
-function statusTicks(status){
-  if(status==='READ') return `<span class="ticks" style="color:#93C5FD;">✓✓</span>`;
-  if(status==='DELIVERED') return `<span class="ticks">✓✓</span>`;
-  return `<span class="ticks">✓</span>`;
+/* Each persisted id owns one row. Delivery and read updates only repaint its checkmarks. */
+const thread=by('messages');
+const rows=new Map();
+const tickRanks={SENT:1,DELIVERED:2,READ:3};
+let displayedUser, lastFilter='', readFrame;
+function setTicks(row,status){
+  const ticks=row.querySelector('.ticks');
+  if(!ticks || tickRanks[ticks.dataset.status]>=tickRanks[status])return;
+  if(ticks.dataset.status)ticks.classList.add('changed');
+  ticks.dataset.status=status;
+  ticks.title=ticks.ariaLabel=({SENT:'Sent',DELIVERED:'Delivered',READ:'Read'})[status]||'Sent';
 }
-function renderMessages(){
-  const box = document.getElementById('messages');
-  if(!state.activeChat)return;
-  renderRightPanel(state.activeChat);
+function quoteMarkup(original){
+  const author=original.sender===state.me?'You':original.sender;
+  return '<b>'+escapeHtml(author)+'</b><span>'+escapeHtml(previewText(original.content))+'</span>';
+}
+function createRow(m,lookup,animate){
+  const row=document.createElement('div'),out=m.sender===state.me;
+  row.className='msg-row '+(out?'out':'in');
+  row.dataset.id=m.id;
+  const original=m.replyToId?lookup.get(m.replyToId):null;
+  const quote=original?'<button type="button" class="quote" data-source="'+original.id+'">'+quoteMarkup(original)+'</button>':'';
+  row.innerHTML=`
+    <div class="bubble">
+      ${quote}<div class="text" dir="auto">${attachmentMarkup(m.content)}</div>
+      <div class="meta">${fmtTime(m.timestamp)}
+      ${out?'<span class="ticks" role="img"><svg aria-hidden="true" fill="none" viewBox="0 0 24 16" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8l4 4 9-10"/><path class="second" d="M10 10l3 3L23 2"/></svg></span>':''}</div>
+    </div>
+    <button type="button" class="reply-btn" aria-label="Reply to message" title="Reply">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l-6 6 6 6M3 11h10c5 0 8 3 8 9"/></svg>
+    </button>`;
+  if(animate){
+    row.classList.add('fresh');
+    row.addEventListener('animationend',()=>row.classList.remove('fresh'),{once:true});
+  }
+  return row;
+}
+function nearBottom(){return thread.scrollHeight-thread.scrollTop-thread.clientHeight<55}
+function renderMessages({animateId=null,goToEnd=false}={}){
+  const user=state.activeChat;
+  if(!user)return;
+  const allMessages=state.messages[user]||[];
   const q=by('findText').value.trim().toLowerCase();
-  const msgs=(state.messages[state.activeChat]||[]).filter(m=>m.content.toLowerCase().includes(q));
-  if(q&&!msgs.length){box.innerHTML='<div class="rp-empty">No matching messages.</div>';return}
-  if(msgs.length===0){ box.innerHTML = `<div class="rp-empty" style="margin:auto;">No messages yet — say hello 👋</div>`; return; }
-  let html=''; let lastDay=null;
-  msgs.forEach(m=>{
-    const day = fmtDay(m.timestamp);
-    if(day !== lastDay){ html += `<div class="date-sep"><span>${day}</span></div>`; lastDay = day; }
-    const out = m.sender === state.me;
-    html += `<div class="msg-row ${out?'out':'in'}">
-      <div class="bubble">
-        <div class="text">${attachmentMarkup(m.content)}</div>
-        <div class="meta">${fmtTime(m.timestamp)} ${out?statusTicks(m.status):''}</div>
-      </div>
-    </div>`;
+  const msgs=q?allMessages.filter(m=>m.content.toLowerCase().includes(q)):allMessages;
+  const reset=displayedUser!==user || lastFilter!==q || !rows.size;
+  const stick=goToEnd || reset || nearBottom();
+  if(reset){thread.replaceChildren();rows.clear();displayedUser=user;lastFilter=q}
+  if(!msgs.length){
+    thread.innerHTML='<div class="rp-empty" style="margin:auto;">'+(q?'No matching messages.':'No messages yet — say hello 👋')+'</div>';
+    renderRightPanel(user);return;
+  }
+  const lookup=new Map(allMessages.map(m=>[m.id,m]));
+  let day='',previous=null;
+  for(const m of msgs){
+    let row=rows.get(m.id);
+    const date=fmtDay(m.timestamp);
+    if(!row){
+      row=createRow(m,lookup,m.id===animateId);
+      rows.set(m.id,row);
+      thread.insertBefore(row,previous?previous.nextSibling:thread.firstChild);
+    }else if(m.replyToId&&!row.querySelector('.quote')&&lookup.has(m.replyToId)){
+      const button=document.createElement('button');button.className='quote';
+      button.dataset.source=m.replyToId;button.innerHTML=quoteMarkup(lookup.get(m.replyToId));
+      row.querySelector('.bubble').prepend(button);
+    }
+    const prior=row.previousElementSibling;
+    let sep=prior?.classList.contains('date-sep')?prior:null;
+    if(day!==date){
+      if(!sep){sep=document.createElement('div');sep.className='date-sep';sep.append(document.createElement('span'));row.before(sep)}
+      if(sep.firstChild.textContent!==date)sep.firstChild.textContent=date;
+    }else sep?.remove();
+    day=date;previous=row;
+    if(m.sender===state.me)setTicks(row,m.status||'SENT');
+  }
+  if(stick)thread.scrollTop=thread.scrollHeight;
+  renderRightPanel(user);
+  scheduleRead();
+}
+function appendMessage(msg,history,incoming){
+  if(!rows.size || history.length<2 || lastFilter || displayedUser!==state.activeChat || history.at(-1)!==msg){
+    renderMessages({animateId:msg.id,goToEnd:!incoming});
+    return;
+  }
+  const stick=!incoming || nearBottom();
+  const day=fmtDay(msg.timestamp);
+  if(day!==fmtDay(history.at(-2).timestamp)){
+    const sep=document.createElement('div');sep.className='date-sep';
+    sep.append(document.createElement('span'));sep.firstChild.textContent=day;thread.append(sep);
+  }
+  const source=msg.replyToId?history.find(m=>m.id===msg.replyToId):null;
+  const row=createRow(msg,new Map(source?[[source.id,source]]:[]),true);
+  rows.set(msg.id,row);thread.append(row);
+  if(!incoming)setTicks(row,msg.status||'SENT');
+  if(stick)thread.scrollTop=thread.scrollHeight;
+  if(mediaPattern.test(msg.content)||/https?:/.test(msg.content))renderRightPanel(state.activeChat);
+  scheduleRead();
+}
+function mergeHistory(user,messages){
+  const existing=state.messages[user]||[];
+  const merged=new Map(existing.map(m=>[m.id,m]));
+  for(const m of messages){
+    const current=merged.get(m.id);
+    if(current&&tickRanks[current.status]>tickRanks[m.status])m.status=current.status;
+    merged.set(m.id,m);
+  }
+  state.messages[user]=[...merged.values()].sort((a,b)=>a.id-b.id);
+}
+function chooseReply(m,focus=true){
+  const stick=nearBottom();
+  state.reply=m||null;by('replyPreview').hidden=!m;
+  by('replySource').innerHTML=m?quoteMarkup(m):'';
+  if(focus)msgInput.focus({preventScroll:true});
+  if(stick)thread.scrollTop=thread.scrollHeight;
+}
+function jumpTo(id){
+  if(by('findText').value){by('findText').value='';renderMessages()}
+  const row=rows.get(Number(id));
+  if(!row)return;
+  row.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  row.classList.add('flash');setTimeout(()=>row.classList.remove('flash'),1250);
+}
+by('cancelReply').onclick=()=>chooseReply(null);
+by('replySource').onclick=()=>jumpTo(state.reply?.id);
+function replyToRow(row){
+  const m=state.messages[state.activeChat]?.find(m=>m.id===Number(row.dataset.id));
+  if(m)chooseReply(m);
+}
+thread.addEventListener('click',e=>{
+  const reply=e.target.closest('.reply-btn'),source=e.target.closest('[data-source]');
+  if(reply)replyToRow(reply.closest('.msg-row'));
+  if(source)jumpTo(source.dataset.source);
+});
+let drag;
+thread.addEventListener('pointerdown',e=>{
+  const bubble=e.target.closest('.bubble');
+  if(!bubble||!e.isPrimary||e.button!==0)return;
+  const row=bubble.closest('.msg-row');
+  drag={row,bubble,button:row.querySelector('.reply-btn'),id:e.pointerId,x:e.clientX,y:e.clientY,active:false};
+});
+thread.addEventListener('pointermove',e=>{
+  if(!drag || drag.id!==e.pointerId)return;
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  if(!drag.active){
+    if(Math.abs(dy)>8&&Math.abs(dy)>Math.abs(dx)){drag=null;return}
+    if(Math.abs(dx)<9||Math.abs(dx)<1.35*Math.abs(dy))return;
+    drag.direction=dx>0?1:-1;
+    if(drag.direction<0&&!drag.row.classList.contains('out')){drag=null;return}
+    drag.active=true;
+    drag.bubble.setPointerCapture(e.pointerId);
+    drag.row.classList.add('dragging');
+    drag.button.style.left=drag.direction>0?(drag.bubble.offsetLeft+'px'):'auto';
+    drag.button.style.right=drag.direction<0?'0':'auto';
+    getSelection()?.removeAllRanges();
+  }
+  const distance=Math.max(0,dx*drag.direction);
+  const amount=Math.min(84,Math.min(60,distance)+Math.max(0,distance-60)*.2);
+  drag.bubble.style.transform='translateX('+(amount*drag.direction)+'px)';
+  drag.button.style.opacity=Math.min(1,amount/50);
+  drag.button.style.transform='scale('+(.5+.5*Math.min(1,amount/54))+')';
+  drag.row.classList.toggle('ready',amount>=52);
+});
+function endSwipe(e){
+  if(!drag||e.pointerId!==drag.id||(e.type==='lostpointercapture'&&e.target!==drag.bubble))return;
+  const {row,bubble,button,active}=drag;drag=null;
+  if(!active)return;
+  const ready=row.classList.contains('ready');
+  row.classList.remove('dragging','ready');button.removeAttribute('style');bubble.style.transform='';
+  row.classList.add('released');setTimeout(()=>row.classList.remove('released'),210);
+  if(e.type==='pointerup'&&ready&&row.isConnected)replyToRow(row);
+}
+for(const event of ['pointerup','pointercancel','lostpointercapture'])document.addEventListener(event,endSwipe);
+thread.addEventListener('scroll',scheduleRead,{passive:true});
+function scheduleRead(){
+  if(readFrame)return;
+  readFrame=requestAnimationFrame(()=>{
+    readFrame=null;
+    const user=state.activeChat;
+    if(!user||document.hidden||lastFilter||displayedUser!==user)return;
+    const box=thread.getBoundingClientRect();
+    const messages=state.messages[user]||[];
+    for(let i=messages.length-1;i>=0;i--){
+      const m=messages[i];
+      if(m.sender!==user)continue;
+      if(m.status==='READ')break;
+      const rect=rows.get(m.id)?.getBoundingClientRect();
+      if(!rect)continue;
+      if(rect.bottom<box.top)break;
+      if(rect.top<box.bottom-10){sendRead(user,m.id);break}
+    }
   });
-  box.innerHTML = html;
-  box.scrollTop = box.scrollHeight;
 }
 
 /* ---------------- RIGHT PANEL ---------------- */
@@ -379,11 +612,13 @@ const msgInput = document.getElementById('msgInput');
 const sendBtn = document.getElementById('sendBtn');
 
 msgInput.addEventListener('input', ()=>{
+  const stick=nearBottom();
   msgInput.style.height='auto';
   msgInput.style.height = Math.min(msgInput.scrollHeight,120)+'px';
+  if(stick)thread.scrollTop=thread.scrollHeight;
 });
 msgInput.addEventListener('keydown', e=>{
-  if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); sendCurrentMessage(); }
+  if(e.key==='Enter' && !e.isComposing && !e.shiftKey){ e.preventDefault(); sendCurrentMessage(); }
 });
 sendBtn.onclick = sendCurrentMessage;
 
@@ -409,14 +644,15 @@ function messageArrived(msg){
   const open=state.activeChat===user,arr=state.messages[user]??=[];
   if(arr.some(m=>m.id===msg.id))return;
   arr.push(msg);
+  if(arr.length>1 && arr.at(-2).id>msg.id)arr.sort((a,b)=>a.id-b.id);
   const idx=state.conversations.findIndex(c=>c.otherUser===user);
   const c=idx>=0?state.conversations.splice(idx,1)[0]:{otherUser:user,unreadCount:0};
   c.lastMessage=msg.content;c.lastMessageTime=msg.timestamp;
-  if(incoming&&!open)c.unreadCount++;
+  if(incoming)c.unreadCount++;
   state.conversations.unshift(c);renderChatList();
   if(open){
-    by('typingRow').style.display='none';renderMessages();
-    if(incoming)sendRead(user);
+    if(incoming)by('typingRow').style.display='none';
+    appendMessage(msg,arr,incoming);
   }
 }
 let socket,reconnectTimer,typingTimer,lastTyped=0,tries=0;
@@ -428,12 +664,50 @@ function transmit(dest,body){
   frame('SEND',{destination:'/app/'+dest,'content-type':'application/json'},JSON.stringify(body));
   return true;
 }
-function sendRead(username){
-  if(!username||document.hidden)return;
-  const c=state.conversations.find(c=>c.otherUser===username);
-  if(c)c.unreadCount=0;
-  renderChatList();
-  if(!transmit('read-messages',{sender:username}))api('/messages/read',{method:'POST',body:JSON.stringify({sender:username})}).catch(()=>{});
+const reading=new Map();
+async function sendRead(user,throughId){
+  if(!user||document.hidden||user!==state.activeChat||reading.has(user))return;
+  reading.set(user,throughId);
+  let ok=false;
+  try{
+    const body={sender:user,throughId};
+    ok=transmit('read-messages',body)||(await api('/messages/read',{method:'POST',body:JSON.stringify(body)})).ok;
+    if(!ok)return;
+    const history=state.messages[user]||[];
+    for(const m of history)if(m.sender===user&&m.id<=throughId)m.status='READ';
+    const c=state.conversations.find(c=>c.otherUser===user);
+    if(c){
+      c.unreadCount=history.filter(m=>m.sender===user&&m.status!=='READ').length;
+      if(!c.unreadCount)chatListEl.querySelector('[data-user="'+CSS.escape(user)+'"] .unread-badge')?.remove();
+    }
+  }catch{}finally{
+    reading.delete(user);
+    if(ok)scheduleRead();else setTimeout(scheduleRead,4000);
+  }
+}
+let peekExpiry;
+function setHere(here){
+  clearTimeout(peekExpiry);
+  if(here)peekExpiry=setTimeout(()=>setHere(false),35000);
+  if(here===state.inChat)return;
+  if(here)state.onlineUsers.add(state.activeChat);
+  state.inChat=here;by('peek').classList.toggle('here',here);updateHeaderStatus();
+}
+function changeView(user){
+  if(!user || document.hidden)setHere(false);
+  transmit('viewing',{receiver:document.hidden?null:user});
+}
+setInterval(()=>{if(!document.hidden&&state.activeChat)changeView(state.activeChat)},12000);
+window.addEventListener('pagehide',()=>changeView(null));
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+function applyReceipt(receipt){
+  const {receiver:user,throughId,status='READ'}=receipt;
+  for(const m of state.messages[user]||[]){
+    if(m.sender!==state.me || (throughId!=null && m.id>throughId) || tickRanks[m.status]>=tickRanks[status])continue;
+    m.status=status;
+    const row=user===displayedUser&&rows.get(m.id);
+    if(row)setTicks(row,status);
+  }
 }
 function connectWS(){
   if(!state.me||socket?.readyState===WebSocket.CONNECTING||socket?.readyState===WebSocket.OPEN)return;
@@ -443,6 +717,7 @@ function connectWS(){
   const ws=socket,deadline=setTimeout(()=>{if(!state.wsConnected)ws.close()},12000);
   ws.onopen=()=>frame('CONNECT',{'accept-version':'1.2',host:url.host,'heart-beat':'0,0',Authorization:'Bearer '+state.accessToken});
   ws.onmessage=e=>{
+    if(ws!==socket||!state.me)return;
     buffer+=e.data;
     let end;
     while((end=buffer.indexOf('\0'))>=0){
@@ -450,10 +725,12 @@ function connectWS(){
       const head=packet.slice(0,packet.indexOf('\n\n'));
       if(packet.startsWith('CONNECTED')){
         clearTimeout(deadline);state.wsConnected=true;
-        ['messages','read-receipts','typing'].forEach((name,i)=>frame('SUBSCRIBE',{id:'sub-'+i,destination:'/user/queue/'+name,ack:'auto'}));
+        ['messages','read-receipts','typing','viewing'].forEach((name,i)=>frame('SUBSCRIBE',{id:'sub-'+i,destination:'/user/queue/'+name,ack:'auto'}));
         by('connBanner').classList.remove('shown');
         one('.who .status').textContent='Online';
-        if(tries)syncChats();
+        transmit('inbox',{});
+        changeView(state.activeChat);
+        if(tries||state.activeChat)syncChats();
         tries=0;pollPresence();
       }else if(packet.startsWith('MESSAGE')){
         const msg=JSON.parse(packet.slice(packet.indexOf('\n\n')+2));
@@ -463,14 +740,16 @@ function connectWS(){
             clearTimeout(typingTimer);typingTimer=setTimeout(()=>by('typingRow').style.display='none',2300);
           }
         }else if(head.includes('subscription:sub-1')){
-          for(const m of state.messages[msg.receiver]||[])if(m.sender===state.me)m.status='READ';
-          if(state.activeChat===msg.receiver)renderMessages();
+          applyReceipt(msg);
+        }else if(head.includes('subscription:sub-3')){
+          if(msg.sender===state.activeChat&&!document.hidden)setHere(!!msg.active);
         }else messageArrived(msg);
       }else if(packet.startsWith('ERROR'))ws.close();
     }
   };
   ws.onclose=()=>{
-    clearTimeout(deadline);state.wsConnected=false;if(!state.me)return;
+    clearTimeout(deadline);if(socket!==ws)return;
+    state.wsConnected=false;setHere(false);if(!state.me)return;
     by('connBanner').classList.add('shown');one('.who .status').textContent='Reconnecting';
     clearTimeout(reconnectTimer);
     reconnectTimer=setTimeout(connectWS,Math.min(30000,1500*2**Math.min(5,tries++)));
@@ -489,20 +768,26 @@ async function syncChats(){
     if(!hist.ok||user!==state.activeChat)return;
     const messages=await hist.json();
     if(user===state.activeChat&&JSON.stringify(state.messages[user])!==JSON.stringify(messages)){
-      state.messages[user]=messages;renderMessages();
-      if(messages.some(m=>m.receiver===state.me&&m.status!=='READ'))sendRead(user);
+      mergeHistory(user,messages);renderMessages();
     }
   }catch{}finally{syncing=false}
 }
 setInterval(()=>{if(!state.wsConnected)syncChats()},5000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.activeChat){sendRead(state.activeChat);syncChats()}});
-async function sendBody(content,receiver){
+document.addEventListener('visibilitychange',()=>{
+  if(!state.me)return;
+  changeView(state.activeChat);
+  if(!document.hidden){connectWS();syncChats();scheduleRead()}
+});
+window.addEventListener('online',()=>{if(state.me){connectWS();syncChats();pollPresence()}});
+async function sendBody(content,receiver,reply=null){
   if(!content||!receiver)return false;
   try{
-    if(transmit('private-message',{receiver,content})){
-      setTimeout(()=>{if(!state.messages[receiver]?.some(m=>m.sender===state.me&&m.content===content))syncChats()},2800);
+    const payload={receiver,content,replyToId:reply?.id||null};
+    const lastId=state.messages[receiver]?.at(-1)?.id||0;
+    if(transmit('private-message',payload)){
+      setTimeout(()=>{if(!state.messages[receiver]?.some(m=>m.id>lastId&&m.sender===state.me&&m.content===content))syncChats()},2800);
     }else{
-      const res=await api('/messages',{method:'POST',body:JSON.stringify({receiver,content})});
+      const res=await api('/messages',{method:'POST',body:JSON.stringify(payload)});
       if(!res.ok)throw Error();
       messageArrived(await res.json());
     }
@@ -513,10 +798,13 @@ async function sendCurrentMessage(){
   const message=msgInput.value,receiver=state.activeChat;
   if(!message.trim()||sendBtn.disabled)return;
   sendBtn.disabled=true;
-  if(await sendBody(message.trim(),receiver)&&msgInput.value===message&&receiver===state.activeChat){
+  const reply=state.reply;
+  if(await sendBody(message.trim(),receiver,reply)&&msgInput.value===message&&receiver===state.activeChat){
+    if(state.reply===reply)chooseReply(null,false);
     msgInput.value='';msgInput.style.height='auto';by('emojiMenu').hidden=true;
   }
-  sendBtn.disabled=false;msgInput.focus();
+  sendBtn.disabled=false;
+  if(state.activeChat===receiver)msgInput.focus({preventScroll:true});
 }
 msgInput.addEventListener('input',()=>{
   if(state.activeChat&&Date.now()-lastTyped>1100){transmit('typing',{receiver:state.activeChat});lastTyped=Date.now()}
@@ -540,13 +828,15 @@ by('filePicker').onchange=e=>{const file=e.target.files[0];if(file)upload(file,s
 async function upload(file,receiver){
   if(!receiver)return;
   if(file.size>900000||!file.size)return toast('Choose a nonempty file up to 900 KB.','error');
+  const reply=state.reply;
   const form=new FormData();form.append('receiver',receiver);form.append('file',file);
   by('attachBtn').disabled=true;
   try{
     const result=await api('/media',{method:'POST',body:form});
     if(!result.ok)throw Error(result.status===429?'Upload limit reached.':'Use a supported image, audio, PDF or text file.');
     const {id}=await result.json();
-    await sendBody('attachment:'+id+':'+file.name.replace(/[\r\n]/g,' ').slice(0,100),receiver);
+    const sent=await sendBody('attachment:'+id+':'+file.name.replace(/[\r\n]/g,' ').slice(0,100),receiver,reply);
+    if(sent&&reply===state.reply&&receiver===state.activeChat)chooseReply(null,false);
   }catch(e){toast(e.message,'error')}finally{by('attachBtn').disabled=false}
 }
 const urls=new Set();
@@ -654,7 +944,7 @@ document.addEventListener('keydown', e=>{
     renderCmdk();
     cmdk.classList.toggle('shown');
   }
-  if(e.key==='Escape'){ cmdk.classList.remove('shown'); newChatOverlay.classList.remove('shown'); }
+  if(e.key==='Escape'){ if(state.reply)chooseReply(null);cmdk.classList.remove('shown'); newChatOverlay.classList.remove('shown'); }
 });
 cmdk.addEventListener('click', e=>{ if(e.target===cmdk) cmdk.classList.remove('shown'); });
 

@@ -17,4 +17,5 @@ public class ChatMessage {
     @NotBlank(message = "Message cannot be empty")
     @Size(max = 1000,message = "Message too long")
     private String content;
+    private Long replyToId;
 }

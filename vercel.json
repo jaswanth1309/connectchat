@@ -3,6 +3,10 @@
   "outputDirectory": "public",
   "rewrites": [
     {
+      "source": "/auth/session/:action",
+      "destination": "https://connectchat-production.up.railway.app/auth/session/:action"
+    },
+    {
       "source": "/auth",
       "destination": "/index.html"
     },

@@ -49,7 +49,7 @@ public class GoogleOAuthSuccessHandler implements AuthenticationSuccessHandler {
                     return userRepo.save(newUser);
                 });
 
-        refreshTokenRepo.deleteByUsername(user.getUsername());
+
 
         String accessToken = jwtService.generateToken(user.getUsername());
 

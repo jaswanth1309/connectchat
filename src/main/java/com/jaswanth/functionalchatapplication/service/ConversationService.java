@@ -18,6 +18,7 @@ public class ConversationService {
 
     private final ConversationRepo conversationRepo;
 
+    @org.springframework.transaction.annotation.Transactional
     public Conversation createOrUpdateConversation(String sender, String receiver, String messageContent) {
 
         String user1 = sender.compareTo(receiver) < 0 ? sender : receiver;
@@ -52,22 +53,14 @@ public class ConversationService {
         return conversationRepo.save(conversation);
     }
 
-    public void markConversationAsRead(String sender, String receiver) {
-
+    public void updateUnreadCount(String sender, String receiver, java.util.function.IntSupplier afterLock) {
         String user1 = sender.compareTo(receiver) < 0 ? sender : receiver;
         String user2 = sender.compareTo(receiver) < 0 ? receiver : sender;
-        Optional<Conversation> optionalConversation = conversationRepo.findByUser1AndUser2(user1, user2);
-
-        if(optionalConversation.isPresent()){
-            Conversation conversation = optionalConversation.get();
-
-            if(receiver.equals(conversation.getUser1())){
-                conversation.setUnreadCountUser1(0);
-            }else{
-                conversation.setUnreadCountUser2(0);
-            }
-            conversationRepo.save(conversation);
-        }
+        conversationRepo.findByUser1AndUser2(user1, user2).ifPresent(c -> {
+            int unread = afterLock.getAsInt();
+            if (receiver.equals(c.getUser1())) c.setUnreadCountUser1(unread);
+            else c.setUnreadCountUser2(unread);
+        });
     }
 
     public List<ConversationResponse> getUserConversations(String currentUser) {

@@ -26,21 +26,13 @@ public class WebSocketEventListener {
 
         if (user != null) {
             String username = user.getName();
-            onlineUserService.addUser(username);
+            onlineUserService.addUser(headerAccessor.getSessionId(), username);
             log.info("User connected: {}", username);
         }
     }
     @EventListener
     public void handleWebSocketDisconnectListener(SessionDisconnectEvent event) {
 
-        StompHeaderAccessor accessor = StompHeaderAccessor.wrap(event.getMessage());
-        Principal user = accessor.getUser();
-        if (user != null) {
-            String username = user.getName();
-            onlineUserService.removeUser(username);
-            log.info("ONLINE USERS: " + onlineUserService.onlineUsers);
-
-            log.info("User disconnected: {}", username);
-        }
+        onlineUserService.removeUser(event.getSessionId());
     }
 }

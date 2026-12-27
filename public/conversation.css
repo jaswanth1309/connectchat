@@ -1,0 +1,80 @@
+/* Keep the transcript fixed while presence and receipts change. */
+#chatPane{--ice:#72c6ff;--hint:#a7bbd7;--line:rgba(155,182,216,.22)}
+html.light #chatPane{--ice:#0966c4;--hint:#52677e;--line:rgba(48,74,114,.22)}
+.chat-header{gap:12px;border-color:var(--line)}
+.chat-header-status{margin-top:2px;font-weight:500}
+#headerAvatar.active::after{content:"";position:absolute;border-radius:50%;width:11px;height:11px;bottom:0;right:0;background:#54ec83;border:2px solid var(--bg)}
+.chat-header-status.online{color:#3de6b0}
+html.light .chat-header-status.online{color:#087551}
+.chat-header-actions .icon-btn,.back-btn,.composer .icon-btn{color:var(--text)}
+.chat-header-actions .icon-btn svg,.composer .icon-btn svg{width:21px;height:21px}
+#messages{padding:12px clamp(15px,3vw,28px) 8px;overscroll-behavior-y:contain;overflow-x:hidden;overflow-anchor:none;scroll-padding-block:20px}
+#messages>:last-child{margin-bottom:0}
+#messages:after{content:"";min-height:31px;flex-shrink:0}
+.msg-row,.date-sep{flex:none}
+.msg-row{position:relative;gap:6px;align-items:center;isolation:isolate}
+.msg-row .bubble{max-width:min(78%,36rem);padding:10px 13px 7px;box-shadow:0 2px 5px #0000000c;line-height:1.4;touch-action:pan-y pinch-zoom;transition:transform .2s ease,box-shadow .2s ease;min-width:0;overflow-wrap:anywhere}
+.msg-row.out .bubble{background:linear-gradient(120deg,#2060f6,#2563eb)}
+.bubble .meta{font-size:11px;line-height:1.3;opacity:1;gap:5px;color:#d0ddff;font-weight:500;margin-top:3px;user-select:none}
+.msg-row.in .bubble .meta{color:var(--hint)}
+.ticks{width:21px;height:15px;align-items:center;color:#c5d3eb;transition:color .17s ease}
+.ticks svg{width:21px;height:15px}
+.ticks[data-status="SENT"] .second{visibility:hidden}
+.ticks[data-status="READ"]{color:#4ff6ff}
+.ticks[data-status="READ"].changed svg{animation:readTick .26s ease-out}
+@keyframes readTick{50%{transform:scale(1.22)}}
+.msg-row.fresh{animation:arrive .185s cubic-bezier(.2,.78,.32,1)}
+@keyframes arrive{from{transform:translateY(7px) scale(.995)}to{transform:none}}
+.msg-row.flash .bubble{box-shadow:0 0 0 3px var(--ice)}
+.msg-row .reply-btn{display:flex;align-items:center;justify-content:center;flex:none;width:36px;height:36px;background:var(--card);border:1px solid var(--line);color:var(--ice);border-radius:50%;cursor:pointer;opacity:0;transition:opacity .16s,transform .2s,background .15s;transform:scale(.78)}
+.msg-row.out .reply-btn{order:-1}
+@media(hover:hover){.msg-row:hover .reply-btn{opacity:1;transform:scale(1)}}
+.msg-row .reply-btn:focus-visible{opacity:1;transform:scale(1)}
+.msg-row .reply-btn:hover,.msg-row.ready .reply-btn{background:var(--primary);color:#fff}
+.msg-row.dragging{user-select:none;-webkit-user-select:none}
+.msg-row.dragging .bubble,.msg-row.dragging .reply-btn{transition:none}
+.msg-row.dragging .reply-btn{position:absolute;left:0;pointer-events:none}
+.msg-row.out.dragging .reply-btn{left:auto;right:0}
+.msg-row.dragging .bubble{z-index:1}
+.quote{display:block;min-width:0;width:100%;text-align:left;border:0;border-left:3px solid var(--ice);border-radius:3px 8px 8px 3px;padding:4px 9px;background:transparent;color:var(--text);font:inherit;font-size:14px;cursor:pointer}
+.quote b,.quote span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.quote b{font-size:13px;color:var(--ice);margin-bottom:2px}
+.bubble .quote{margin:0 0 7px;background:#08162b28;max-width:min(52vw,28rem);font-size:13px}
+html.light .in .quote{background:#eef4fb}
+.out .quote{color:#f3f7ff;border-left-color:#94dfff}
+.out .quote b{color:#aeeaff}
+.composer{position:relative;padding:8px clamp(10px,2vw,24px) max(14px,env(safe-area-inset-bottom))}
+.composer-box{position:relative;background:var(--card);border-radius:25px;border:1px solid var(--line);transition:border-color .16s,box-shadow .16s}
+.composer-box:focus-within{border-color:#568aff99;box-shadow:0 0 0 2px #4285ff12}
+.composer-inner{border:none;background:none;align-items:center;padding:7px;gap:5px}
+.composer-inner textarea{display:block;padding:7px 2px;font-family:inherit}
+.composer-inner textarea::placeholder{color:var(--hint)}
+.composer-inner .send-btn svg{width:19px;height:19px;transform:translate(-1px,1px)}
+.composer-inner .send-btn:hover{transform:scale(1.05)}
+.composer-inner .send-btn:active,.icon-btn:active{transform:scale(.9)}
+.composer .icon-btn{flex-shrink:0;transition:transform .15s,color .15s}
+#replyPreview{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line);margin:0 12px;padding:11px 0 9px;animation:arrive .18s ease}
+#cancelReply{font-size:24px;font-weight:400}
+#peek{position:absolute;z-index:2;bottom:calc(100% - 5px);width:76px;left:10px;line-height:0;pointer-events:none;transform-origin:50% 93%;opacity:0;visibility:hidden;transform:translateY(13px) scale(.42);transition:transform .19s ease,opacity .16s,visibility .19s}
+#peek.here{visibility:visible;opacity:1;transform:none;animation:peekUp .48s cubic-bezier(.18,.7,.35,1)}
+#peek.here .spark{transform-origin:center;animation:sparkle .58s ease-out}
+#peek.here .peek-eyes{transform-origin:51px 39px;animation:peekBlink 4s 1s infinite}
+@keyframes peekUp{0%{transform:translateY(15px) scale(.36);opacity:0}58%{transform:translateY(-4px) scale(1.08);opacity:1}80%{transform:translateY(1px) scale(.97)}100%{transform:none}}
+@keyframes sparkle{0%,35%{opacity:0;transform:scale(.6)}70%{opacity:1;transform:scale(1.2)}100%{transform:none}}
+@keyframes peekBlink{0%,4%,100%{transform:none}2%{transform:scaleY(.1)}}
+#typingRow{position:absolute;bottom:100%;left:0;right:0;display:flex;min-height:26px;align-items:center;gap:7px;padding-left:14px;font-size:12px;color:var(--hint);pointer-events:none}
+.composer:has(#peek.here) #typingRow{left:87px}
+.emoji-menu{background:var(--bg);z-index:3}
+@media(max-width:760px){
+ .chat-header{gap:9px;padding:12px 10px 12px 6px}
+ .chat-header-name{font-size:17px}.chat-header-status{font-size:13px}
+ .chat-header-actions{gap:4px}
+ .msg-row .bubble{max-width:calc(100% - 45px);font-size:16px}
+ .bubble .meta{font-size:11px}
+ .date-sep{margin:10px 0 16px}
+ .composer-inner{padding:6px;gap:3px}
+ .composer-inner .icon-btn{width:32px}
+ .composer-inner textarea{font-size:16px}
+}
+@media(prefers-reduced-motion:reduce){#chatPane *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+.msg-row.released .reply-btn{visibility:hidden}

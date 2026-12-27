@@ -11,6 +11,7 @@ import java.util.Optional;
 public interface ConversationRepo
         extends JpaRepository<Conversation, Long> {
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     Optional<Conversation> findByUser1AndUser2(
             String user1,
             String user2
