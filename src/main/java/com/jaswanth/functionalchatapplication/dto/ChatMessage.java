@@ -18,4 +18,10 @@ public class ChatMessage {
     @Size(max = 1000,message = "Message too long")
     private String content;
     private Long replyToId;
+    private java.util.UUID clientMessageId;
+
+    // Older clients and server callers do not need a retry key.
+    public ChatMessage(String receiver, String content, Long replyToId) {
+        this(receiver, content, replyToId, null);
+    }
 }

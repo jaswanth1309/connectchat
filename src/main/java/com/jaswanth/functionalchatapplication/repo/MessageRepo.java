@@ -13,6 +13,8 @@ import java.util.List;
 public interface MessageRepo
         extends JpaRepository<Message, Long> {
     boolean existsBySenderAndReceiver(String sender, String receiver);
+    java.util.Optional<Message> findFirstBySenderAndReceiverAndClientMessageIdOrderByIdAsc(
+            String sender, String receiver, java.util.UUID clientMessageId);
     boolean existsBySenderAndReceiverAndContentStartingWith(String sender, String receiver, String prefix);
 
     @Query("select m.receiver from Message m where m.id = :id and m.sender = :sender")

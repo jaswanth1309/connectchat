@@ -1,15 +1,19 @@
 package com.jaswanth.functionalchatapplication;
 
 import com.jaswanth.functionalchatapplication.Enumeration.MessageStatus;
+import com.jaswanth.functionalchatapplication.Enumeration.AuthProvider;
 import com.jaswanth.functionalchatapplication.entity.ChatAttachment;
 import com.jaswanth.functionalchatapplication.entity.Conversation;
 import com.jaswanth.functionalchatapplication.entity.Message;
+import com.jaswanth.functionalchatapplication.entity.User;
 import com.jaswanth.functionalchatapplication.repo.AttachmentRepo;
 import com.jaswanth.functionalchatapplication.repo.ConversationRepo;
 import com.jaswanth.functionalchatapplication.repo.MessageRepo;
+import com.jaswanth.functionalchatapplication.repo.UserRepo;
 import com.jaswanth.functionalchatapplication.service.ConversationService;
 import com.jaswanth.functionalchatapplication.service.MessageChangeService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
@@ -34,7 +38,17 @@ class MessageChangeTests {
     @Autowired MessageRepo messages;
     @Autowired ConversationRepo conversations;
     @Autowired AttachmentRepo files;
+    @Autowired UserRepo users;
     @MockitoBean SimpMessagingTemplate broker;
+
+    @BeforeEach void participantsExist() {
+        for (String username : new String[]{"Jashu", "Avinash"}) {
+            if (users.findByUsername(username).isEmpty()) {
+                users.saveAndFlush(User.builder().username(username).password("unused")
+                        .provider(AuthProvider.LOCAL).build());
+            }
+        }
+    }
 
     Message send(String from, String to, String text, int age) {
         var m = messages.saveAndFlush(Message.builder().sender(from).receiver(to).content(text)
@@ -52,7 +66,7 @@ class MessageChangeTests {
         assertEquals("Updated", m.getContent());
         assertEquals("Updated", chats.getUserConversations("Avinash").get(0).getLastMessage());
         assertEquals(1, chats.getUserConversations("Avinash").get(0).getUnreadCount());
-        Long chatId = conversations.findByUser1AndUser2("Avinash", "Jashu").orElseThrow().getId();
+        Long chatId = conversations.findAllByUser1AndUser2OrderByIdAsc("Avinash", "Jashu").get(0).getId();
         verifyNoInteractions(broker);
         TestTransaction.flagForCommit();
         TestTransaction.end();
@@ -104,6 +118,20 @@ class MessageChangeTests {
         changes.unsend("Avinash", first.getId());
         assertTrue(chats.getUserConversations("Jashu").isEmpty());
         assertTrue(chats.getUserConversations("Avinash").isEmpty());
+    }
+
+    @Test void legacyDuplicateSummariesDoNotBlockEditOrLeavePhantomChats() {
+        var m = send("Jashu", "Avinash", "Hi", 30);
+        conversations.saveAndFlush(Conversation.builder().user1("Avinash").user2("Jashu")
+                .lastMessage("Stale duplicate").lastMessageTime(Instant.now())
+                .unreadCountUser1(10).unreadCountUser2(10).build());
+        changes.edit("Jashu", m.getId(), "Edited");
+        assertEquals(1, chats.getUserConversations("Avinash").size());
+        assertEquals("Edited", chats.getUserConversations("Avinash").get(0).getLastMessage());
+        assertEquals(2, conversations.findAllByUser1AndUser2OrderByIdAsc("Avinash", "Jashu").size());
+        changes.unsend("Jashu", m.getId());
+        assertTrue(chats.getUserConversations("Avinash").isEmpty());
+        assertTrue(conversations.findAllByUser1AndUser2OrderByIdAsc("Avinash", "Jashu").isEmpty());
     }
 
     @Test void rejectsBlankLongAndAttachmentEdits() {

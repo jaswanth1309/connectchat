@@ -51,8 +51,6 @@ public class GoogleOAuthSuccessHandler implements AuthenticationSuccessHandler {
 
 
 
-        String accessToken = jwtService.generateToken(user.getUsername());
-
         String refreshValue = jwtService.generateRefreshToken();
 
         RefreshToken refreshToken = RefreshToken.builder()
@@ -61,7 +59,8 @@ public class GoogleOAuthSuccessHandler implements AuthenticationSuccessHandler {
                 .expiryDate(Instant.now().plus(7, ChronoUnit.DAYS))
                 .build();
 
-        refreshTokenRepo.save(refreshToken);
+        refreshToken = refreshTokenRepo.save(refreshToken);
+        String accessToken = jwtService.generateToken(user.getUsername(), refreshToken.getId());
 
         String frontendUrl = frontendOrigin;
 

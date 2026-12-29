@@ -49,6 +49,7 @@ class BellDeliveryTests {
             for (String name : new String[]{"Jashu", "Avinash", "Rushi"}) {
                 when(service.isValid(name)).thenReturn(true);
                 when(service.extractUsername(name)).thenReturn(name);
+                when(service.extractExpiration(name)).thenReturn(java.util.Date.from(java.time.Instant.now().plusSeconds(3600)));
             }
             return new WebSocketAuthInterceptor(service);
         }

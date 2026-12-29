@@ -27,6 +27,7 @@ public class MessageChangeService {
     private static final Pattern FILE = Pattern.compile("^attachment:([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}):.+$");
     private final MessageRepo messages;
     private final ConversationRepo conversations;
+    private final ConversationService conversationService;
     private final AttachmentRepo files;
     private final ApplicationEventPublisher events;
     private final SimpMessagingTemplate broker;
@@ -49,11 +50,13 @@ public class MessageChangeService {
     }
 
     private Change change(String sender, long id, String text) {
-        // Use the same conversation-first lock order as read receipts. Scope both reads to the author.
+        // Use the same pair-first lock order as sends and read receipts. Scope both reads to the author.
         String peer = messages.recipientOf(id, sender).orElseThrow(MessageChangeService::missing);
         boolean first = sender.compareTo(peer) < 0;
-        Conversation chat = conversations.findByUser1AndUser2(first ? sender : peer, first ? peer : sender)
-                .orElseThrow(MessageChangeService::missing);
+        conversationService.lockPair(sender, peer);
+        var summaries = conversations.findAllByUser1AndUser2OrderByIdAsc(first ? sender : peer, first ? peer : sender);
+        if (summaries.isEmpty()) throw missing();
+        Conversation chat = summaries.get(0);
         Message original = messages.findByIdAndSender(id, sender).orElseThrow(MessageChangeService::missing);
         Instant now = Instant.now();
         if (original.getTimestamp() == null || !now.isBefore(original.getTimestamp().plusSeconds(300))) {
@@ -82,7 +85,9 @@ public class MessageChangeService {
         // The original send time never changes. Restore the previous snippet on removal.
         var last = messages.latest(sender, peer, PageRequest.of(0, 1));
         if (last.isEmpty()) {
-            conversations.delete(chat);
+            // No chat messages remain: remove all summary rows for the empty
+            // pair so an old duplicate does not leave a phantom conversation.
+            conversations.deleteAll(summaries);
         } else {
             chat.setLastMessage(last.get(0).getContent());
             chat.setLastMessageTime(last.get(0).getTimestamp());

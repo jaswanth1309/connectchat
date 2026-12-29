@@ -32,4 +32,6 @@ public class Message {
     @Enumerated(EnumType.STRING)
     private MessageStatus status;
     private Long replyToId;
+    @Column(updatable = false)
+    private java.util.UUID clientMessageId;
 }

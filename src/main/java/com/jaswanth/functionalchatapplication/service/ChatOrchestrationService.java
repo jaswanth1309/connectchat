@@ -34,6 +34,13 @@ public class ChatOrchestrationService {
             throw new ResourceNotFoundException("Receiver does not exist");
         }
 
+        // A stable pair lock must precede inserting any message or reading a
+        // nonexistent conversation, including both directions of a first send.
+        conversationService.lockPair(sender, chatMessage.getReceiver());
+        if (chatMessage.getClientMessageId() != null) {
+            var previous = chatService.findByClientMessageId(sender, chatMessage.getReceiver(), chatMessage.getClientMessageId());
+            if (previous.isPresent()) return previous.get();
+        }
         Message savedMessage = chatService.save(sender, chatMessage);
         conversationService.createOrUpdateConversation(sender, chatMessage.getReceiver(), chatMessage.getContent());
 

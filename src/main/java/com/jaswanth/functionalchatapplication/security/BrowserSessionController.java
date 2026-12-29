@@ -93,10 +93,10 @@ public class BrowserSessionController {
 
     private ResponseEntity<Session> renew(RefreshToken session, String device) {
         session.setExpiryDate(Instant.now().plus(LIFETIME));
-        tokens.save(session);
+        session = tokens.save(session);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.SET_COOKIE, cookie(device, LIFETIME))
-                .body(new Session(session.getUsername(), jwt.generateToken(session.getUsername())));
+                .body(new Session(session.getUsername(), jwt.generateToken(session.getUsername(), session.getId())));
     }
 
     private String cookie(String device, Duration age) {

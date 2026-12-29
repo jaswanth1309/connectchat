@@ -14,6 +14,8 @@ import java.util.Optional;
 public interface RefreshTokenRepo extends JpaRepository<RefreshToken,Long> {
     Optional<RefreshToken> findByToken(String token);
 
+    boolean existsByIdAndUsernameAndExpiryDateAfter(Long id, String username, java.time.Instant now);
+
 
     @Modifying
     @Transactional

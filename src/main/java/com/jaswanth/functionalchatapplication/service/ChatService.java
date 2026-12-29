@@ -20,6 +20,10 @@ public class ChatService {
     private final MessageRepo repo;
     private final ConversationService conversations;
 
+    public java.util.Optional<Message> findByClientMessageId(String sender, String receiver, java.util.UUID clientMessageId) {
+        return repo.findFirstBySenderAndReceiverAndClientMessageIdOrderByIdAsc(sender, receiver, clientMessageId);
+    }
+
     public Message save(String sender, ChatMessage chatMessage) {
         Long reply = chatMessage.getReplyToId();
         if (reply != null) {
@@ -32,6 +36,7 @@ public class ChatService {
         }
         Message message = Message.builder()
                 .replyToId(reply)
+                .clientMessageId(chatMessage.getClientMessageId())
                 .sender(sender)
                 .receiver(chatMessage.getReceiver())
                 .content(chatMessage.getContent())

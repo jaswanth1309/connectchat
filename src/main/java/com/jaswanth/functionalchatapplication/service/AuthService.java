@@ -50,7 +50,6 @@ public class AuthService {
     @Transactional
     public AuthResponse login(LoginRequest request) {
         verifyLogin(request);
-        String accessToken = jwtService.generateToken(request.getUsername());
         String refreshTokenValue = jwtService.generateRefreshToken();
 
 
@@ -59,7 +58,8 @@ public class AuthService {
                         .username(request.getUsername())
                         .expiryDate(Instant.now().plus(7, ChronoUnit.DAYS))
                         .build();
-        refreshTokenRepo.save(refreshToken);
+        refreshToken = refreshTokenRepo.save(refreshToken);
+        String accessToken = jwtService.generateToken(request.getUsername(), refreshToken.getId());
 
         log.info("Login successful for user: {}", request.getUsername());
 
@@ -108,15 +108,14 @@ public class AuthService {
             throw new InvalidTokenException("Refresh token expired");
         }
 
-        String newAccessToken = jwtService.generateToken(refreshToken.getUsername());
-
         String newRefresh = jwtService.generateRefreshToken();
         RefreshToken newRefreshToken = RefreshToken.builder()
                 .token(newRefresh)
                 .username(refreshToken.getUsername())
                 .expiryDate(Instant.now().plus(7, ChronoUnit.DAYS))
                 .build();
-        refreshTokenRepo.save(newRefreshToken);
+        newRefreshToken = refreshTokenRepo.save(newRefreshToken);
+        String newAccessToken = jwtService.generateToken(refreshToken.getUsername(), newRefreshToken.getId());
         log.info("Access token refreshed for user: {}", refreshToken.getUsername());
         refreshTokenRepo.delete(refreshToken);
 
