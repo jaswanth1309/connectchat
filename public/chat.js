@@ -90,6 +90,7 @@ function saveSession(){
   }
 }
 function leaveAccount(){
+  setBells(false);
   if(!state.guest)localStorage.removeItem(rememberedKey);
   state.me=null;state.accessToken=null;state.refreshToken=null;
   sessionStorage.removeItem(sessionKey);
@@ -254,6 +255,7 @@ function enterApp(){
   document.getElementById('meName').textContent = state.me;
   renderAvatar(document.getElementById('meAvatar'), state.me);
   loadConversations();
+  restoreBells();
   connectWS();
   pollPresence();
   setInterval(pollPresence, 8000);
@@ -664,6 +666,40 @@ function transmit(dest,body){
   frame('SEND',{destination:'/app/'+dest,'content-type':'application/json'},JSON.stringify(body));
   return true;
 }
+/* The sender only transmits a target. Only a received cue can play the bell. */
+let allowBells=false;
+const bellButton=by('sendBell'), bellSetting=by('allowBells');
+const bellPlayer=connectBellPlayer(ready=>{
+  if(state.me)transmit('bell-ready',{enabled:ready});
+});
+function setBells(value) {
+  allowBells=value;
+  bellSetting.setAttribute('aria-pressed',String(value));
+  bellSetting.title=value?'Mute bell sounds':'Enable bell sounds';
+  bellPlayer.allow(value);
+}
+function restoreBells(){
+  let allow=false;
+  try{allow=localStorage.getItem('connect-bells:'+state.me)==='yes'}catch{}
+  setBells(allow);
+}
+bellSetting.onclick=()=>{
+  setBells(!allowBells);
+  try{localStorage.setItem('connect-bells:'+state.me,allowBells?'yes':'no')}catch{}
+};
+window.addEventListener('storage',e=>{
+  if(state.me && e.key==='connect-bells:'+state.me)restoreBells();
+});
+bellButton.onclick=()=>{
+  const receiver=state.activeChat;
+  if(!state.me || !receiver || receiver===state.me || document.hidden)return;
+  transmit('bell',{receiver});
+};
+setInterval(()=>{
+  if(state.me&&bellPlayer.ready())transmit('bell-ready',{enabled:true});
+},12000);
+window.addEventListener('pagehide',()=>{if(allowBells)transmit('bell-ready',{enabled:false})});
+
 const reading=new Map();
 async function sendRead(user,throughId){
   if(!user||document.hidden||user!==state.activeChat||reading.has(user))return;
@@ -725,16 +761,20 @@ function connectWS(){
       const head=packet.slice(0,packet.indexOf('\n\n'));
       if(packet.startsWith('CONNECTED')){
         clearTimeout(deadline);state.wsConnected=true;
-        ['messages','read-receipts','typing','viewing'].forEach((name,i)=>frame('SUBSCRIBE',{id:'sub-'+i,destination:'/user/queue/'+name,ack:'auto'}));
+        ['messages','read-receipts','typing','viewing','bell'].forEach((name,i)=>frame('SUBSCRIBE',{id:'sub-'+i,destination:'/user/queue/'+name,ack:'auto'}));
         by('connBanner').classList.remove('shown');
         one('.who .status').textContent='Online';
+        bellButton.disabled=false;
+        if(bellPlayer.ready())transmit('bell-ready',{enabled:true});
         transmit('inbox',{});
         changeView(state.activeChat);
         if(tries||state.activeChat)syncChats();
         tries=0;pollPresence();
       }else if(packet.startsWith('MESSAGE')){
         const msg=JSON.parse(packet.slice(packet.indexOf('\n\n')+2));
-        if(head.includes('subscription:sub-2')){
+        if(head.split('\n').includes('subscription:sub-4')){
+          bellPlayer.receive(msg);
+        }else if(head.includes('subscription:sub-2')){
           if(msg.sender===state.activeChat){
             by('typingName').textContent=msg.sender;by('typingRow').style.display='flex';
             clearTimeout(typingTimer);typingTimer=setTimeout(()=>by('typingRow').style.display='none',2300);
@@ -749,6 +789,7 @@ function connectWS(){
   };
   ws.onclose=()=>{
     clearTimeout(deadline);if(socket!==ws)return;
+    bellButton.disabled=true;
     state.wsConnected=false;setHere(false);if(!state.me)return;
     by('connBanner').classList.add('shown');one('.who .status').textContent='Reconnecting';
     clearTimeout(reconnectTimer);

@@ -78,3 +78,19 @@ html.light .in .quote{background:#eef4fb}
 }
 @media(prefers-reduced-motion:reduce){#chatPane *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 .msg-row.released .reply-btn{visibility:hidden}
+
+#allowBells[aria-pressed=true] .off,#allowBells[aria-pressed=false] .on{display:none}
+#allowBells[aria-pressed=true]{color:var(--primary,var(--text));background:var(--card)}
+#sendBell:disabled{opacity:.48;cursor:default}
+#sendBell{touch-action:manipulation}
+#sendBell svg{width:23px;height:23px}
+.chat-header-name,.sb-bottom .who .name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-header-actions{flex-shrink:0}
+@media(max-width:760px){
+ .chat-header-actions .icon-btn{height:44px;width:42px}
+ .chat-header-actions{gap:0}
+}
+@media(max-width:360px){
+ .chat-header{gap:5px;padding-inline:3px}
+ .chat-header-actions .icon-btn{width:36px}
+}
