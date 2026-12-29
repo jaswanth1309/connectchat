@@ -4,7 +4,7 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const source=fs.readFileSync('public/chat.js','utf8');
 const start=source.indexOf('/* Security settings:');
-const end=source.indexOf('/* ---------------- API layer',start);
+const end=source.indexOf('/* Last seen privacy',start);
 assert.ok(start>=0&&end>start);
 function fixture(response={ok:true}){
   const elements={}, calls=[], toasts=[];

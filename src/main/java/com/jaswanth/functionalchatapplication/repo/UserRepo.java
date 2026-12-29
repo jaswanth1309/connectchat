@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -22,6 +23,14 @@ public interface UserRepo extends JpaRepository<User,Long> {
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update User u set u.displayName = :name where u.username = :username")
     int updateDisplayName(@Param("username") String username, @Param("name") String name);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update User u set u.lastSeen = :now where u.username = :username and (u.lastSeen is null or u.lastSeen < :before)")
+    int touchLastSeen(@Param("username") String username, @Param("now") Instant now, @Param("before") Instant before);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update User u set u.hideLastSeen = :hidden where u.username = :username")
+    int updateLastSeenPrivacy(@Param("username") String username, @Param("hidden") boolean hidden);
 
     // The canonical participant exists even before a conversation does. Locking this
     // unique row serializes the first send across transactions and server replicas.

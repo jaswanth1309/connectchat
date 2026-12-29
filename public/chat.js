@@ -12,7 +12,7 @@ function tryRefresh(){
 const state = {
   accessToken:null, refreshToken:null, me:null, displayName:null, names:Object.create(null),
   conversations:[], activeChat:null, messages:Object.create(null), // messages[username] = array
-  onlineUsers:new Set(), stomp:null, wsConnected:false,
+  onlineUsers:new Set(), peerPresence:null, stomp:null, wsConnected:false,
   authMode:'login', guest:false, inChat:false, reply:null
 };
 
@@ -153,6 +153,48 @@ by('passwordChangeForm').onsubmit=async e=>{
   }catch(e){
     if(by('securityDialog').open&&state.me===user)showError(e.message||'Could not change your password.');
   }finally{save.disabled=false}
+};
+
+/* Last seen privacy is stored server-side per account, not in local storage. */
+let privacyRequest=0;
+by('privacySettings').onclick=async()=>{
+  if(!state.me)return;
+  const user=state.me, generation=++privacyRequest, select=by('showLastSeen'), save=by('savePrivacy');
+  const error=by('privacyError');
+  error.hidden=true;select.disabled=save.disabled=true;
+  by('privacyDialog').showModal();
+  try{
+    const response=await api('/users/me/privacy',{cache:'no-store'});
+    if(!response.ok)throw Error();
+    const data=await response.json();
+    if(generation!==privacyRequest||user!==state.me||!by('privacyDialog').open)return;
+    if(typeof data.showLastSeen!=='boolean')throw Error();
+    select.value=String(data.showLastSeen);
+    select.disabled=save.disabled=false;
+  }catch{
+    if(generation===privacyRequest&&by('privacyDialog').open){error.textContent='Could not load privacy settings. Try reopening.';error.hidden=false}
+  }
+};
+by('cancelPrivacy').onclick=()=>by('privacyDialog').close();
+by('privacyDialog').addEventListener('close',()=>privacyRequest++);
+by('privacyForm').onsubmit=async e=>{
+  e.preventDefault();
+  const user=state.me, generation=privacyRequest, select=by('showLastSeen'), save=by('savePrivacy'), error=by('privacyError');
+  if(!user||save.disabled)return;
+  const show=select.value==='true';
+  save.disabled=select.disabled=true;error.hidden=true;
+  try{
+    const response=await api('/users/me/privacy',{method:'PUT',body:JSON.stringify({showLastSeen:show})});
+    if(!response.ok)throw Error();
+    const data=await response.json();
+    if(user!==state.me||generation!==privacyRequest)return;
+    if(data.showLastSeen!==show)throw Error();
+    by('privacyDialog').close();toast(show?'Last seen visible':'Last seen hidden');
+  }catch{
+    if(user===state.me&&generation===privacyRequest){error.textContent='Could not save privacy settings. Try again.';error.hidden=false}
+  }finally{
+    if(user===state.me&&generation===privacyRequest)save.disabled=select.disabled=false;
+  }
 };
 
 /* ---------------- API layer ---------------- */
@@ -498,10 +540,31 @@ function skeletonMessages(){
   }
   return h;
 }
+function formatLastSeen(iso,now=new Date()){
+  if(typeof iso!=='string')return '';
+  const date=new Date(iso);
+  if(!Number.isFinite(date.getTime())||date.getTime()>now.getTime()+60000)return '';
+  const yesterday=new Date(now);yesterday.setDate(yesterday.getDate()-1);
+  const day=date.toDateString()===now.toDateString()?'today':
+    date.toDateString()===yesterday.toDateString()?'yesterday':
+    date.toLocaleDateString([], {day:'numeric',month:'short',...(date.getFullYear()!==now.getFullYear()?{year:'numeric'}:{})});
+  return 'Last seen '+day+' at '+date.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
+}
+function presenceFor(username){
+  const peer=state.peerPresence;
+  if(peer?.username===username&&Date.now()-peer.receivedAt<22000)return peer;
+  return {online:state.onlineUsers.has(username),lastSeen:null};
+}
+function presenceLabel(username){
+  const peer=presenceFor(username);
+  if(peer.online)return 'Online';
+  const last=formatLastSeen(peer.lastSeen);
+  return last?'Offline · '+last:'Offline';
+}
 function updateHeaderStatus(){
-  const online = state.onlineUsers.has(state.activeChat);
+  const online = presenceFor(state.activeChat).online;
   const el = document.getElementById('headerStatus');
-  el.textContent=state.inChat?'In this chat':online?'Online':'Offline';
+  el.textContent=state.inChat?'In this chat':presenceLabel(state.activeChat);
   el.className='chat-header-status'+(online||state.inChat?' online':'');
   by('headerAvatar').classList.toggle('active',online||state.inChat);
 }
@@ -511,7 +574,7 @@ function closeChat(fromHistory=false){
   msgInput.blur();
   cancelDrag();dismissActions();finishEdit();hideExtras();
   changeView(null);chooseReply(null,false);displayedUser=null;rows.clear();thread.replaceChildren();
-  document.getElementById('app').classList.remove('mobile-chat-open');state.activeChat=null;by('chatPane').style.display='none';by('emptyState').style.display='flex';renderChatList();
+  document.getElementById('app').classList.remove('mobile-chat-open');state.activeChat=null;state.peerPresence=null;by('chatPane').style.display='none';by('emptyState').style.display='flex';renderChatList();
 };
 
 /* ---------------- RENDER MESSAGES ---------------- */
@@ -837,35 +900,60 @@ function scheduleRead(){
 /* ---------------- RIGHT PANEL ---------------- */
 
 /* ---------------- PRESENCE (polling) ---------------- */
+let presenceGeneration=0;
 async function pollPresence(){
+  if(!state.me||document.hidden)return;
+  const user=state.me, peer=state.activeChat, generation=++presenceGeneration;
   try{
-    const res = await api('/users/online');
-    if(res.ok){
-      const list = await res.json();
-      const online = new Set(list);
-      if (online.size===state.onlineUsers.size && list.every(name=>state.onlineUsers.has(name)))return;
-      state.onlineUsers=online;
-      // Presence updates should preserve focus, scroll position and pending clicks.
-      chatListEl.querySelectorAll('[data-avatar]').forEach(avatar=>{
-        const dot=avatar.querySelector('.online-dot');
-        if(online.has(avatar.dataset.avatar)){
-          if(!dot){
-            const badge=document.createElement('div');
-            badge.className='online-dot';avatar.append(badge);
-          }
-        }else dot?.remove();
-      });
-      if(state.activeChat){
-        updateHeaderStatus();
-        const panel=by('rpContent').querySelector('.status');
-        if(panel){
-          const available=online.has(state.activeChat);
-          panel.textContent=available?'Online':'Offline';
-          panel.style.color=available?'var(--success)':'var(--text-2)';
+    let res=await api('/users/me/presence',{method:'POST',body:JSON.stringify({peer}),cache:'no-store'});
+    // The previous backend remains available during a rolling deployment.
+    let result;
+    if(res.status===404||res.status===405){
+      res=await api('/users/online');
+      if(!res.ok)throw Error();
+      result={onlineUsers:await res.json(),peer:null};
+    }else{
+      if(!res.ok)throw Error();
+      result=await res.json();
+    }
+    if(state.me!==user||generation!==presenceGeneration||state.activeChat!==peer||document.hidden)return;
+    if(!Array.isArray(result.onlineUsers))throw Error();
+    const online = new Set(result.onlineUsers);
+    state.peerPresence=result.peer?.username===peer?{...result.peer,receivedAt:Date.now()}:null;
+    if(peer&&state.peerPresence){
+      if(state.peerPresence.online)online.add(peer);else online.delete(peer);
+    }
+    const changed=online.size!==state.onlineUsers.size||[...online].some(name=>!state.onlineUsers.has(name));
+    state.onlineUsers=online;
+    if(changed)chatListEl.querySelectorAll('[data-avatar]').forEach(avatar=>{
+      const dot=avatar.querySelector('.online-dot');
+      if(online.has(avatar.dataset.avatar)){
+        if(!dot){
+          const badge=document.createElement('div');
+          badge.className='online-dot';avatar.append(badge);
         }
+      }else dot?.remove();
+    });
+    // Last-seen times can change even if the online-user set did not.
+    if(state.activeChat){
+      updateHeaderStatus();
+      const panel=by('rpContent').querySelector('.status');
+      if(panel){
+        panel.textContent=presenceLabel(state.activeChat);
+        panel.style.color=presenceFor(state.activeChat).online?'var(--success)':'var(--text-2)';
       }
     }
-  }catch(e){ /* silent - presence is best-effort */ }
+  }catch{
+    if(state.me===user&&generation===presenceGeneration&&state.activeChat===peer){
+      // Never keep showing a possibly hidden timestamp after a failed refresh.
+      state.peerPresence=null;
+      if(peer){
+        updateHeaderStatus();
+        const panel=by('rpContent').querySelector('.status');
+        if(panel){panel.textContent=presenceLabel(peer);panel.style.color=presenceFor(peer).online?'var(--success)':'var(--text-2)'}
+      }
+    }
+  }
 }
 
 /* ---------------- SEND MESSAGE ---------------- */
@@ -1034,11 +1122,11 @@ function previewText(content){
   return !file?content:/^Voice note\./i.test(file)?'Voice note':'Attachment · '+file;
 }
 function renderRightPanel(username){
-  const el=by('rpContent'),online=state.onlineUsers.has(username),msgs=state.messages[username]||[];
+  const el=by('rpContent'),online=presenceFor(username).online,msgs=state.messages[username]||[];
   const media=msgs.filter(m=>mediaPattern.test(m.content)).reverse().slice(0,12);
   const links=msgs.flatMap(m=>m.content.match(/https?:\/\/[^\s<>"']+/ig)||[]).reverse().slice(0,10);
   el.innerHTML=`<div class="rp-center"><div class="avatar lg" id="rpAvatar"></div>
-      <h3>${escapeHtml(displayNameFor(username))}</h3>${displayNameFor(username)!==username?'<div class="profile-username">@'+escapeHtml(username)+'</div>':''}<div class="status" style="color:${online?'var(--success)':'var(--text-2)'}">${online?'Online':'Offline'}</div></div>
+      <h3>${escapeHtml(displayNameFor(username))}</h3>${displayNameFor(username)!==username?'<div class="profile-username">@'+escapeHtml(username)+'</div>':''}<div class="status" style="color:${online?'var(--success)':'var(--text-2)'}">${escapeHtml(presenceLabel(username))}</div></div>
     <div class="rp-section"><h4>Shared files and media</h4><div class="rp-empty">${media.length?media.map(m=>attachmentMarkup(m.content)).join('<br>'):'No shared media yet.'}</div></div>
     <div class="rp-section"><h4>Shared links</h4><div class="rp-empty">${links.length?links.map(url=>'<a href="'+escapeHtml(url)+'" target="_blank" rel="noreferrer noopener">'+escapeHtml(url)+'</a>').join('<br>'):'No links shared yet.'}</div></div>`;
   renderAvatar(by('rpAvatar'), displayNameFor(username));
@@ -1327,7 +1415,7 @@ setInterval(()=>{if(!state.wsConnected)syncChats()},5000);
 document.addEventListener('visibilitychange',()=>{
   if(!state.me)return;
   changeView(state.activeChat);
-  if(!document.hidden){connectWS();syncChats();scheduleRead()}
+  if(!document.hidden){connectWS();syncChats();scheduleRead();pollPresence()}
 });
 window.addEventListener('online',()=>{if(state.me){connectWS();syncChats();pollPresence()}});
 // Keep a retry key with an unconfirmed send. A repeated request uses the same key

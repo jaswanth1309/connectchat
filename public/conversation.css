@@ -292,3 +292,10 @@ dialog::backdrop{background:#01051199}
 #savePasswordChange{background:var(--brand);color:white}
 #passwordChangeError{color:var(--danger);margin:10px 0 0}
 #guestSecurityActions[hidden]{display:none}
+
+/* Last seen status and account privacy settings. */
+.chat-header-info{min-width:0}
+.chat-header-status{overflow-wrap:anywhere}
+#showLastSeen{display:block;width:100%;padding:12px 8px;border:1px solid var(--line);background:var(--raised);color:var(--text);border-radius:10px;font:inherit;margin:0 0 12px}
+#savePrivacy{background:var(--brand);color:white}
+#privacyError{color:var(--danger);margin:10px 0 0}

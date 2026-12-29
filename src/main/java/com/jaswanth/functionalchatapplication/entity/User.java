@@ -3,6 +3,7 @@ package com.jaswanth.functionalchatapplication.entity;
 import com.jaswanth.functionalchatapplication.Enumeration.AuthProvider;
 import jakarta.persistence.*;
 import lombok.*;
+import java.time.Instant;
 
 
 
@@ -24,6 +25,10 @@ public class User {
     // Optional profile label; never used for authentication or message routing.
     @Column(length = 60)
     private String displayName;
+    // Nullable columns preserve existing accounts on rollout. Null privacy means visible.
+    private Instant lastSeen;
+    private Boolean hideLastSeen;
+
     @Column(nullable = false)
     private String password;
 
