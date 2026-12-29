@@ -1,10 +1,11 @@
 /* Only background bells; no caching, network interception or private message data. */
+self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('push', event => {
   let data;
   try { data=event.data?.json(); } catch { return; }
   if(data?.type!=='bell')return;
-  event.waitUntil(self.registration.showNotification('ConnectChat', {
-    body:'Someone rang your bell.',
+  event.waitUntil(self.registration.showNotification('Connect', {
+    body:'Nenu Vacheysaa....',
     tag:'connect-bell',
     renotify:true,
     icon:'/logo.svg',

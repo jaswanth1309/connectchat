@@ -28,7 +28,8 @@ test('closed-tab push displays one generic audible notification and click reopen
   assert.equal(notifications.length,1);
   assert.equal(notifications[0].options.tag,'connect-bell');
   assert.notEqual(notifications[0].options.silent,true);
-  assert.equal(notifications[0].options.body,'Someone rang your bell.');
+  assert.equal(notifications[0].title,'Connect');
+  assert.equal(notifications[0].options.body,'Nenu Vacheysaa....');
   let closed=false;
   handlers.notificationclick({notification:{close:()=>closed=true},waitUntil:p=>pending=p});
   await pending;
