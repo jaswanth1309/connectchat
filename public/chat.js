@@ -261,6 +261,7 @@ function enterApp(){
   fitScreen();
   loadConversations();
   restoreBells();
+  restoreBackgroundBell();
   connectWS();
   pollPresence();
   setInterval(pollPresence, 8000);
@@ -271,6 +272,7 @@ document.getElementById('logoutBtn').onclick=async()=>{
     const res=state.guest?await fetch(API_BASE+'/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({refreshToken:state.refreshToken})})
       :await device('logout');
     if(!res.ok&&res.status!==401)throw Error();
+    await clearLocalBackgroundBell();
     leaveAccount();
   }catch{toast('Unable to sign out. Check your connection and retry.','error')}
 };
@@ -989,6 +991,93 @@ setInterval(()=>{
 },12000);
 window.addEventListener('pagehide',()=>{if(allowBells)transmit('bell-ready',{enabled:false})});
 
+/* Background notifications are a separate, explicit per-device opt-in. */
+const backgroundBellButton=by('backgroundBell');
+let backgroundConfig=null, backgroundRegistration=null, backgroundEnabled=false;
+function backgroundSupported(){
+  return !state.guest && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+function updateBackgroundBell(label, enabled=false, disabled=false){
+  backgroundEnabled=enabled;
+  backgroundBellButton.disabled=disabled;
+  backgroundBellButton.setAttribute('aria-pressed',String(enabled));
+  by('backgroundBellValue').textContent=label;
+}
+function keyBytes(value){
+  return Uint8Array.from(atob((value+'='.repeat((4-value.length%4)%4)).replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+}
+async function restoreBackgroundBell(){
+  if(!backgroundSupported()){
+    updateBackgroundBell('Unavailable',false,true);
+    backgroundBellButton.title='Use a supported browser (on iPhone, add ConnectChat to Home Screen) and sign in';
+    return;
+  }
+  updateBackgroundBell('Checking…',false,true);
+  try{
+    const response=await api('/bell/push');
+    if(!response.ok)throw Error();
+    backgroundConfig=await response.json();
+    if(!backgroundConfig.publicKey)throw Error();
+    backgroundRegistration=await navigator.serviceWorker.register('/bell-sw.js');
+    await navigator.serviceWorker.ready;
+    const subscription=await backgroundRegistration.pushManager.getSubscription();
+    if(backgroundConfig.enabled && (!subscription || Notification.permission!=='granted')){
+      const removed=await api('/bell/push',{method:'DELETE'});
+      if(!removed.ok)throw Error();
+      backgroundConfig.enabled=false;
+    }
+    updateBackgroundBell(backgroundConfig.enabled?'On':'Off',backgroundConfig.enabled,false);
+  }catch{
+    updateBackgroundBell('Unavailable',false,true);
+  }
+}
+async function clearLocalBackgroundBell(){
+  try{
+    if(!('serviceWorker' in navigator))return;
+    const reg=await navigator.serviceWorker.getRegistration('/bell-sw.js');
+    if(!reg)return;
+    const sub=await reg.pushManager.getSubscription();
+    if(sub)await sub.unsubscribe();
+    for(const n of await reg.getNotifications({tag:'connect-bell'}))n.close();
+  }catch{}
+}
+backgroundBellButton.onclick=async()=>{
+  if(!state.me || !backgroundRegistration || !backgroundConfig?.publicKey)return;
+  backgroundBellButton.disabled=true;
+  try{
+    if(backgroundEnabled){
+      const response=await api('/bell/push',{method:'DELETE'});
+      if(!response.ok)throw Error();
+      await clearLocalBackgroundBell();
+      updateBackgroundBell('Off');
+      toast('Background bells off');
+      return;
+    }
+    const permission=await Notification.requestPermission();
+    if(permission!=='granted'){
+      updateBackgroundBell('Off');
+      toast('Allow notifications in your browser settings to receive background bells.','error');
+      return;
+    }
+    let sub=await backgroundRegistration.pushManager.getSubscription();
+    if(sub){
+      const oldKey=sub.options.applicationServerKey;
+      if(!oldKey || !Uint8Array.from(new Uint8Array(oldKey)).every((b,i)=>b===keyBytes(backgroundConfig.publicKey)[i])
+          || oldKey.byteLength!==keyBytes(backgroundConfig.publicKey).length){
+        await sub.unsubscribe();sub=null;
+      }
+    }
+    if(!sub)sub=await backgroundRegistration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:keyBytes(backgroundConfig.publicKey)});
+    const response=await api('/bell/push',{method:'POST',body:JSON.stringify(sub.toJSON())});
+    if(!response.ok)throw Error();
+    updateBackgroundBell('On',true);
+    toast('Background bells enabled on this device');
+  }catch{
+    toast('Could not update background bells. Please retry.','error');
+  }finally{
+    backgroundBellButton.disabled=false;
+  }
+};
 const reading=new Map();
 async function sendRead(user,throughId){
   if(!user||document.hidden||user!==state.activeChat||reading.has(user))return;
@@ -1063,7 +1152,7 @@ function connectWS(){
       }else if(packet.startsWith('MESSAGE')){
         const msg=JSON.parse(packet.slice(packet.indexOf('\n\n')+2));
         if(head.split('\n').includes('subscription:sub-4')){
-          bellPlayer.receive(msg);
+          if(bellPlayer.receive(msg) && typeof msg.id==='string')transmit('bell-heard',{id:msg.id});
         }else if(head.includes('subscription:sub-5')){
           applyChange(msg);
         }else if(head.includes('subscription:sub-2')){

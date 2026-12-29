@@ -86,6 +86,12 @@ public class JwtService {
         }
         return false;
     }
+    public Long extractSessionId(String token) {
+        Object sid = Jwts.parserBuilder().setSigningKey(key).build()
+                .parseClaimsJws(token).getBody().get("sid");
+        return sid instanceof Number n && n.longValue() > 0 ? n.longValue() : null;
+    }
+
     public Date extractExpiration(String token) {
 
         return Jwts.parserBuilder()

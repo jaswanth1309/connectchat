@@ -137,7 +137,7 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
                     || "/user/queue/message-changes".equals(dest)
                 : "/app/private-message".equals(dest) || "/app/typing".equals(dest) || "/app/read-messages".equals(dest)
                     || "/app/viewing".equals(dest) || "/app/inbox".equals(dest)
-                    || "/app/bell".equals(dest) || "/app/bell-ready".equals(dest);
+                    || "/app/bell".equals(dest) || "/app/bell-ready".equals(dest) || "/app/bell-heard".equals(dest);
             if (!allowed) throw new MessageDeliveryException("Unknown destination");
         }
         return message;

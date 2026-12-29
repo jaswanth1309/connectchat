@@ -39,6 +39,9 @@ class BellDeliveryTests {
     @ImportAutoConfiguration({ServletWebServerFactoryAutoConfiguration.class, DispatcherServletAutoConfiguration.class,
             WebMvcAutoConfiguration.class, JacksonAutoConfiguration.class, WebSocketServletAutoConfiguration.class})
     static class Server {
+        @Bean com.jaswanth.functionalchatapplication.service.BellPushService push() {
+            return mock(com.jaswanth.functionalchatapplication.service.BellPushService.class);
+        }
         @Bean MessageRepo history() {
             MessageRepo history = mock(MessageRepo.class);
             when(history.existsBySenderAndReceiver("Avinash","Jashu")).thenReturn(true);

@@ -135,6 +135,13 @@ public class GlobalExceptionHandler {
         return new ResponseEntity<>(error, HttpStatus.NOT_FOUND);
     }
 
+    @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
+    public ResponseEntity<ApiError> handleStatus(org.springframework.web.server.ResponseStatusException ex, HttpServletRequest request) {
+        return ResponseEntity.status(ex.getStatusCode()).body(ApiError.builder()
+                .timestamp(LocalDateTime.now()).status(ex.getStatusCode().value())
+                .error("Request rejected").message(ex.getReason()).path(request.getRequestURI()).build());
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError>
     handleGlobalException(Exception ex, HttpServletRequest request) {
