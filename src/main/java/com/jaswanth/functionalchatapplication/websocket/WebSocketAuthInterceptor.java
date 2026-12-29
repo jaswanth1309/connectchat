@@ -59,9 +59,10 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
             String dest = accessor.getDestination();
             boolean allowed = StompCommand.SUBSCRIBE.equals(accessor.getCommand())
                 ? "/user/queue/messages".equals(dest) || "/user/queue/typing".equals(dest) || "/user/queue/read-receipts".equals(dest)
-                    || "/user/queue/viewing".equals(dest)
+                    || "/user/queue/viewing".equals(dest) || "/user/queue/bell".equals(dest)
                 : "/app/private-message".equals(dest) || "/app/typing".equals(dest) || "/app/read-messages".equals(dest)
-                    || "/app/viewing".equals(dest) || "/app/inbox".equals(dest);
+                    || "/app/viewing".equals(dest) || "/app/inbox".equals(dest)
+                    || "/app/bell".equals(dest) || "/app/bell-ready".equals(dest);
             if (!allowed) throw new MessageDeliveryException("Unknown destination");
         }
         return message;

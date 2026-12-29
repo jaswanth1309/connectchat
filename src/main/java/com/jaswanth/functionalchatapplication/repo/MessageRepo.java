@@ -12,6 +12,7 @@ import java.util.List;
 @Repository
 public interface MessageRepo
         extends JpaRepository<Message, Long> {
+    boolean existsBySenderAndReceiver(String sender, String receiver);
 
     @Query("""
             SELECT m FROM Message m
