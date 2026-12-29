@@ -58,12 +58,13 @@ public class BellPushService {
 
     public record Keys(String p256dh, String auth) {}
     public record Registration(String endpoint, Keys keys) {}
-    public record Config(String publicKey, boolean enabled) {}
+    public record Config(String publicKey, boolean enabled, boolean selectedElsewhere) {}
 
     public Config config(String username, Long sid) {
-        return new Config(push == null ? "" : publicKey,
-                push != null && sid != null && subscriptions.findById(username)
-                        .filter(b -> sid.equals(b.getSessionId())).filter(this::active).isPresent());
+        var selected = push == null ? Optional.<BellSubscription>empty()
+                : subscriptions.findById(username).filter(this::active);
+        boolean here = sid != null && selected.filter(b -> sid.equals(b.getSessionId())).isPresent();
+        return new Config(push == null ? "" : publicKey, here, selected.isPresent() && !here);
     }
 
     public void register(String username, Long sid, Registration registration) {

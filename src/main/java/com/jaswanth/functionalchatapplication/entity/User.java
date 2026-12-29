@@ -20,6 +20,10 @@ public class User {
 
     @Column(unique = true, nullable = false)
     private String username;
+
+    // Optional profile label; never used for authentication or message routing.
+    @Column(length = 60)
+    private String displayName;
     @Column(nullable = false)
     private String password;
 

@@ -10,7 +10,7 @@ function tryRefresh(){
 }
 /* ---------------- state ---------------- */
 const state = {
-  accessToken:null, refreshToken:null, me:null,
+  accessToken:null, refreshToken:null, me:null, displayName:null, names:Object.create(null),
   conversations:[], activeChat:null, messages:Object.create(null), // messages[username] = array
   onlineUsers:new Set(), stomp:null, wsConnected:false,
   authMode:'login', guest:false, inChat:false, reply:null
@@ -46,6 +46,114 @@ function fmtDay(iso){
   if(d.toDateString() === yest.toDateString()) return 'Yesterday';
   return d.toLocaleDateString([], {month:'short', day:'numeric', year:'numeric'});
 }
+
+/* Display names are labels only; immutable usernames remain identity keys. */
+function displayNameFor(username){
+  return (username===state.me?state.displayName:state.names[username]) || username || '';
+}
+function rememberDisplayName(username, label){
+  if(typeof username==='string'&&typeof label==='string'&&label.trim())state.names[username]=label;
+}
+function rememberConversationNames(conversations){
+  for(const c of conversations)rememberDisplayName(c.otherUser,c.otherDisplayName);
+  if(state.activeChat){
+    const name=displayNameFor(state.activeChat);
+    by('headerName').textContent=name;
+    by('headerName').title='@'+state.activeChat;
+    renderAvatar(by('headerAvatar'),name);
+  }
+}
+function renderMyName(){
+  const name=displayNameFor(state.me);
+  by('meName').textContent=name;
+  renderAvatar(by('meAvatar'),name);
+  by('meUsername').textContent='@'+state.me;
+  by('meUsername').hidden=name===state.me;
+}
+async function loadProfile(){
+  const user=state.me;
+  try{
+    const response=await api('/users/me');
+    if(!response.ok)throw Error();
+    const profile=await response.json();
+    if(state.me!==user||profile.username!==user)return;
+    state.displayName=profile.displayName||user;
+    renderMyName();
+  }catch{} // The login username remains a safe fallback.
+}
+by('editProfileName').onclick=()=>{
+  if(!state.me)return;
+  by('profileNameInput').value=displayNameFor(state.me);
+  by('profileNameError').hidden=true;
+  by('profileNameDialog').showModal();
+  by('profileNameInput').focus();
+  by('profileNameInput').select();
+};
+by('cancelProfileName').onclick=()=>by('profileNameDialog').close();
+by('profileNameForm').onsubmit=async e=>{
+  e.preventDefault();
+  const user=state.me, name=by('profileNameInput').value.trim();
+  const error=by('profileNameError'), save=by('saveProfileName');
+  error.hidden=true;save.disabled=true;
+  try{
+    const response=await api('/users/me',{method:'PUT',body:JSON.stringify({displayName:name})});
+    if(!response.ok)throw Error('Choose a valid display name and try again.');
+    const profile=await response.json();
+    if(state.me!==user||profile.username!==user)throw Error('Session changed. Try again.');
+    state.displayName=profile.displayName||user;
+    renderMyName();by('profileNameDialog').close();toast('Display name updated');
+  }catch(e){error.textContent=e.message||'Could not save your display name.';error.hidden=false}
+  finally{save.disabled=false}
+};
+
+/* Security settings: credentials stay in the form and HTTPS request only. */
+function clearPasswordForm(){
+  for(const id of ['currentPassword','newPassword','confirmPassword'])by(id).value='';
+  by('passwordChangeError').textContent='';
+  by('passwordChangeError').hidden=true;
+}
+by('securitySettings').onclick=()=>{
+  if(!state.me)return;
+  clearPasswordForm();
+  by('guestPasswordNotice').hidden=!state.guest;
+  by('guestSecurityActions').hidden=!state.guest;
+  by('passwordChangeForm').hidden=!!state.guest;
+  by('securityDialog').showModal();
+  if(!state.guest)by('currentPassword').focus();
+};
+by('cancelPasswordChange').onclick=by('closeGuestSecurity').onclick=()=>by('securityDialog').close();
+by('securityDialog').addEventListener('close',clearPasswordForm);
+by('passwordChangeForm').onsubmit=async e=>{
+  e.preventDefault();
+  const current=by('currentPassword').value, next=by('newPassword').value;
+  const error=by('passwordChangeError'), save=by('savePasswordChange');
+  if(!state.me||state.guest||save.disabled)return;
+  error.hidden=true;
+  const showError=message=>{error.textContent=message;error.hidden=false};
+  if(next!==by('confirmPassword').value){showError('New passwords do not match.');return}
+  if(!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,72}$/.test(next)){
+    showError('Use 8–72 characters with uppercase, lowercase, number and one of @$!%*?&.');return
+  }
+  if(current===next){showError('Choose a different new password.');return}
+  const user=state.me;
+  save.disabled=true;
+  try{
+    const response=await api('/users/me/password',{method:'PUT',body:JSON.stringify({currentPassword:current,newPassword:next})});
+    if(!response.ok){
+      let result={};try{result=await response.json()}catch{}
+      throw Error(response.status===400||response.status===403
+        ?result.message||result.currentPassword||result.newPassword||'Password change rejected.'
+        :'Could not change your password. Try again.');
+    }
+    if(state.me===user){
+      clearPasswordForm();
+      if(by('securityDialog').open)by('securityDialog').close();
+      toast('Password changed successfully');
+    }
+  }catch(e){
+    if(by('securityDialog').open&&state.me===user)showError(e.message||'Could not change your password.');
+  }finally{save.disabled=false}
+};
 
 /* ---------------- API layer ---------------- */
 async function api(path, opts={}, retry=true){
@@ -251,14 +359,15 @@ async function boot(){
 
 /* ---------------- ENTER APP ---------------- */
 function enterApp(){
-  saveSession();history.replaceState(null,'','/chat');document.body.className='';
+  saveSession();document.body.className='';
   by('home').hidden=true;by('authScreen').hidden=true;
   document.getElementById('authScreen').style.display='none';
   const app = document.getElementById('app');
   app.classList.add('shown');
-  document.getElementById('meName').textContent = state.me;
-  renderAvatar(document.getElementById('meAvatar'), state.me);
+  renderMyName();
+  loadProfile();
   fitScreen();
+  screenHistory.start(state.me);
   loadConversations();
   restoreBells();
   restoreBackgroundBell();
@@ -290,6 +399,7 @@ async function loadConversations(){
     const data=await res.json();
     if(revision!==version){syncChats();return}
     state.conversations=data;
+    rememberConversationNames(data);
     renderChatList();
   }catch(e){
     chatListEl.innerHTML = `<div class="rp-empty" style="margin:12px;">Couldn't load conversations. ${escapeHtml(e.message||'')}</div>`;
@@ -303,7 +413,7 @@ function skeletonRows(n){
 function renderChatList(){
   const searching=!by('searchHead').hidden,q=userSearch.value.trim().toLowerCase();
   const list=state.conversations.filter(c=>searching?
-      !q||c.otherUser.toLowerCase().includes(q)||(c.lastMessage||'').toLowerCase().includes(q):
+      !q||c.otherUser.toLowerCase().includes(q)||displayNameFor(c.otherUser).toLowerCase().includes(q)||(c.lastMessage||'').toLowerCase().includes(q):
       !unreadOnly||c.unreadCount>0);
   if(!list.length){
     if(searching){chatListEl.replaceChildren();return}
@@ -317,10 +427,10 @@ function renderChatList(){
     const online = state.onlineUsers.has(c.otherUser);
     const active = state.activeChat === c.otherUser;
     return `<div role="button" tabindex="0" class="chat-item ${active?'active':''}" data-user="${escapeHtml(c.otherUser)}">
-      <div class="avatar" data-avatar="${escapeHtml(c.otherUser)}">${online?'<div class="online-dot"></div>':''}</div>
+      <div class="avatar" data-avatar="${escapeHtml(displayNameFor(c.otherUser))}">${online?'<div class="online-dot"></div>':''}</div>
       <div class="chat-item-body">
         <div class="chat-item-top">
-          <span class="chat-item-name">${escapeHtml(c.otherUser)}</span>
+          <span class="chat-item-name" title="@${escapeHtml(c.otherUser)}">${escapeHtml(displayNameFor(c.otherUser))}</span>
           <span class="chat-item-time">${c.lastMessageTime?fmtTime(c.lastMessageTime):''}</span>
         </div>
         <div class="chat-item-top">
@@ -338,8 +448,9 @@ function renderChatList(){
 function escapeHtml(s){ return (s||'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 /* ---------------- OPEN A CHAT ---------------- */
-async function openChat(username){
-  if(!by('searchHead').hidden)showPage('chats');
+async function openChat(username, fromHistory=false){
+  if(!fromHistory){screenHistory.go('chat',username);return}
+  if(!by('searchHead').hidden||!by('mePage').hidden)showPage('chats',true);
   if(state.activeChat===username && displayedUser===username){syncChats();return}
   if(state.activeChat!==username){
     if(state.activeChat)changeView(null);
@@ -353,9 +464,10 @@ async function openChat(username){
   document.getElementById('emptyState').style.display='none';
   document.getElementById('chatPane').style.display='flex';
   document.getElementById('app').classList.add('mobile-chat-open');
-  document.getElementById('headerName').textContent = username;
+  document.getElementById('headerName').textContent = displayNameFor(username);
+  by('headerName').title='@'+username;
   resizeComposer();fitScreen();
-  renderAvatar(document.getElementById('headerAvatar'), username);
+  renderAvatar(document.getElementById('headerAvatar'), displayNameFor(username));
   updateHeaderStatus();
   renderChatList();
   renderRightPanel(username);
@@ -393,8 +505,10 @@ function updateHeaderStatus(){
   el.className='chat-header-status'+(online||state.inChat?' online':'');
   by('headerAvatar').classList.toggle('active',online||state.inChat);
 }
-by('backBtn').onclick=closeChat;
-function closeChat(){
+by('backBtn').onclick=()=>closeChat();
+function closeChat(fromHistory=false){
+  if(!fromHistory){screenHistory.go('chats');return}
+  msgInput.blur();
   cancelDrag();dismissActions();finishEdit();hideExtras();
   changeView(null);chooseReply(null,false);displayedUser=null;rows.clear();thread.replaceChildren();
   document.getElementById('app').classList.remove('mobile-chat-open');state.activeChat=null;by('chatPane').style.display='none';by('emptyState').style.display='flex';renderChatList();
@@ -573,7 +687,7 @@ async function syncChats(){
     if(!r.ok)return;
     const chats=await r.json();
     if(version!==revision){resync=true;return}
-    state.conversations=chats;renderChatList();
+    state.conversations=chats;rememberConversationNames(chats);renderChatList();
     if(!user||user!==state.activeChat)return;
     const hist=await api('/messages/history?receiver='+encodeURIComponent(user));
     if(!hist.ok)return;
@@ -924,10 +1038,10 @@ function renderRightPanel(username){
   const media=msgs.filter(m=>mediaPattern.test(m.content)).reverse().slice(0,12);
   const links=msgs.flatMap(m=>m.content.match(/https?:\/\/[^\s<>"']+/ig)||[]).reverse().slice(0,10);
   el.innerHTML=`<div class="rp-center"><div class="avatar lg" id="rpAvatar"></div>
-      <h3>${escapeHtml(username)}</h3><div class="status" style="color:${online?'var(--success)':'var(--text-2)'}">${online?'Online':'Offline'}</div></div>
+      <h3>${escapeHtml(displayNameFor(username))}</h3>${displayNameFor(username)!==username?'<div class="profile-username">@'+escapeHtml(username)+'</div>':''}<div class="status" style="color:${online?'var(--success)':'var(--text-2)'}">${online?'Online':'Offline'}</div></div>
     <div class="rp-section"><h4>Shared files and media</h4><div class="rp-empty">${media.length?media.map(m=>attachmentMarkup(m.content)).join('<br>'):'No shared media yet.'}</div></div>
     <div class="rp-section"><h4>Shared links</h4><div class="rp-empty">${links.length?links.map(url=>'<a href="'+escapeHtml(url)+'" target="_blank" rel="noreferrer noopener">'+escapeHtml(url)+'</a>').join('<br>'):'No links shared yet.'}</div></div>`;
-  renderAvatar(by('rpAvatar'), username);
+  renderAvatar(by('rpAvatar'), displayNameFor(username));
 }
 function messageArrived(msg){
   const incoming=msg.sender!==state.me;
@@ -970,13 +1084,11 @@ function setBells(value) {
   bellPlayer.allow(value);
 }
 function restoreBells(){
-  let allow=false;
-  try{allow=localStorage.getItem('connect-bells:'+state.me)==='yes'}catch{}
-  setBells(allow);
+  setBells(bellPreference(localStorage,'connect-bells:'+state.me));
 }
 bellSetting.onclick=()=>{
   setBells(!allowBells);
-  try{localStorage.setItem('connect-bells:'+state.me,allowBells?'yes':'no')}catch{}
+  rememberBellPreference(localStorage,'connect-bells:'+state.me,allowBells);
 };
 window.addEventListener('storage',e=>{
   if(state.me && e.key==='connect-bells:'+state.me)restoreBells();
@@ -991,20 +1103,40 @@ setInterval(()=>{
 },12000);
 window.addEventListener('pagehide',()=>{if(allowBells)transmit('bell-ready',{enabled:false})});
 
-/* Background notifications are a separate, explicit per-device opt-in. */
+/* Default requested ON; browser notification permission and latest chosen device are authoritative. */
 const backgroundBellButton=by('backgroundBell');
 let backgroundConfig=null, backgroundRegistration=null, backgroundEnabled=false;
+const backgroundPrefKey=()=> 'connect-background-bells:'+state.me;
 function backgroundSupported(){
   return !state.guest && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 }
-function updateBackgroundBell(label, enabled=false, disabled=false){
+function updateBackgroundBell(label, enabled=false, disabled=false, offer=false){
   backgroundEnabled=enabled;
   backgroundBellButton.disabled=disabled;
   backgroundBellButton.setAttribute('aria-pressed',String(enabled));
   by('backgroundBellValue').textContent=label;
+  by('backgroundOffer').hidden=!offer;
 }
 function keyBytes(value){
   return Uint8Array.from(atob((value+'='.repeat((4-value.length%4)%4)).replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+}
+async function subscribeBackground(){
+  if(Notification.permission!=='granted')throw Error('Notification permission not granted');
+  let sub=await backgroundRegistration.pushManager.getSubscription();
+  const key=keyBytes(backgroundConfig.publicKey);
+  if(sub){
+    const oldKey=sub.options.applicationServerKey;
+    if(!oldKey || oldKey.byteLength!==key.length || !new Uint8Array(oldKey).every((b,i)=>b===key[i])){
+      await sub.unsubscribe();sub=null;
+    }
+  }
+  if(!sub)sub=await backgroundRegistration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+  const response=await api('/bell/push',{method:'POST',body:JSON.stringify(sub.toJSON())});
+  if(!response.ok)throw Error();
+  backgroundConfig.enabled=true;
+  backgroundConfig.selectedElsewhere=false;
+  rememberBellPreference(localStorage,backgroundPrefKey(),true);
+  updateBackgroundBell('On',true);
 }
 async function restoreBackgroundBell(){
   if(!backgroundSupported()){
@@ -1012,21 +1144,35 @@ async function restoreBackgroundBell(){
     backgroundBellButton.title='Use a supported browser (on iPhone, add ConnectChat to Home Screen) and sign in';
     return;
   }
+  const user=state.me;
   updateBackgroundBell('Checking…',false,true);
   try{
     const response=await api('/bell/push');
     if(!response.ok)throw Error();
-    backgroundConfig=await response.json();
+    const config=await response.json();
+    if(state.me!==user)return;
+    backgroundConfig=config;
     if(!backgroundConfig.publicKey)throw Error();
     backgroundRegistration=await navigator.serviceWorker.register('/bell-sw.js');
     await navigator.serviceWorker.ready;
     const subscription=await backgroundRegistration.pushManager.getSubscription();
+    if(state.me!==user)return;
     if(backgroundConfig.enabled && (!subscription || Notification.permission!=='granted')){
       const removed=await api('/bell/push',{method:'DELETE'});
       if(!removed.ok)throw Error();
       backgroundConfig.enabled=false;
     }
-    updateBackgroundBell(backgroundConfig.enabled?'On':'Off',backgroundConfig.enabled,false);
+    const desired=bellPreference(localStorage,backgroundPrefKey());
+    let explicitlyEnabled=false;try{explicitlyEnabled=localStorage.getItem(backgroundPrefKey())==='yes'}catch{}
+    const decision=backgroundDecision({desired,explicitlyEnabled,registered:backgroundConfig.enabled,
+      selectedElsewhere:backgroundConfig.selectedElsewhere,permission:Notification.permission});
+    if(decision==='on'){updateBackgroundBell('On',true);return}
+    if(decision==='off'){updateBackgroundBell('Off');return}
+    if(decision==='blocked'){updateBackgroundBell('Blocked');return}
+    if(decision==='auto'){
+      try{await subscribeBackground();return}catch{} // Some browsers still require a direct gesture.
+    }
+    updateBackgroundBell('Allow',false,false,true);
   }catch{
     updateBackgroundBell('Unavailable',false,true);
   }
@@ -1041,42 +1187,40 @@ async function clearLocalBackgroundBell(){
     for(const n of await reg.getNotifications({tag:'connect-bell'}))n.close();
   }catch{}
 }
-backgroundBellButton.onclick=async()=>{
-  if(!state.me || !backgroundRegistration || !backgroundConfig?.publicKey)return;
+async function toggleBackgroundBell(){
+  if(!state.me || !backgroundRegistration || !backgroundConfig?.publicKey || backgroundBellButton.disabled)return;
   backgroundBellButton.disabled=true;
   try{
     if(backgroundEnabled){
       const response=await api('/bell/push',{method:'DELETE'});
       if(!response.ok)throw Error();
       await clearLocalBackgroundBell();
+      backgroundConfig.enabled=false;
+      rememberBellPreference(localStorage,backgroundPrefKey(),false);
       updateBackgroundBell('Off');
       toast('Background bells off');
       return;
     }
     const permission=await Notification.requestPermission();
     if(permission!=='granted'){
-      updateBackgroundBell('Off');
+      rememberBellPreference(localStorage,backgroundPrefKey(),false);
+      updateBackgroundBell(permission==='denied'?'Blocked':'Off');
       toast('Allow notifications in your browser settings to receive background bells.','error');
       return;
     }
-    let sub=await backgroundRegistration.pushManager.getSubscription();
-    if(sub){
-      const oldKey=sub.options.applicationServerKey;
-      if(!oldKey || !Uint8Array.from(new Uint8Array(oldKey)).every((b,i)=>b===keyBytes(backgroundConfig.publicKey)[i])
-          || oldKey.byteLength!==keyBytes(backgroundConfig.publicKey).length){
-        await sub.unsubscribe();sub=null;
-      }
-    }
-    if(!sub)sub=await backgroundRegistration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:keyBytes(backgroundConfig.publicKey)});
-    const response=await api('/bell/push',{method:'POST',body:JSON.stringify(sub.toJSON())});
-    if(!response.ok)throw Error();
-    updateBackgroundBell('On',true);
+    await subscribeBackground();
     toast('Background bells enabled on this device');
   }catch{
     toast('Could not update background bells. Please retry.','error');
   }finally{
     backgroundBellButton.disabled=false;
   }
+}
+backgroundBellButton.onclick=by('enableBackgroundOffer').onclick=toggleBackgroundBell;
+by('dismissBackgroundOffer').onclick=()=>{
+  if(!state.me||backgroundEnabled)return;
+  rememberBellPreference(localStorage,backgroundPrefKey(),false);
+  updateBackgroundBell('Off');
 };
 const reading=new Map();
 async function sendRead(user,throughId){
@@ -1319,8 +1463,10 @@ by('voiceBtn').onclick=async()=>{
 /* Search conversations locally and look up new usernames through the API. */
 let searchDebounce;
 const userSearch=by('userSearchInput');
-function showPage(page) {
+function showPage(page, fromHistory=false) {
+  if(!fromHistory){screenHistory.go(page);return}
   const me=page==='me',searching=page==='search';
+  if(!searching&&document.activeElement===userSearch)userSearch.blur();
   by('mePage').hidden=!me;
   by('chatsPage').hidden=me;
   by('searchHead').hidden=!searching;
@@ -1339,10 +1485,7 @@ function showPage(page) {
 }
 by('chatsTab').onclick=by('closeNewChat').onclick=()=>showPage('chats');
 by('meTab').onclick=()=>showPage('me');
-by('newChatBtn').onclick=by('startChat').onclick=()=>{
-  if(state.activeChat && matchMedia('(max-width:760px)').matches)closeChat();
-  showPage('search');
-};
+by('newChatBtn').onclick=by('startChat').onclick=()=>showPage('search');
 by('unreadFilter').onclick=()=>{
   unreadOnly=!unreadOnly;
   by('unreadFilter').setAttribute('aria-pressed',String(unreadOnly));
@@ -1379,8 +1522,10 @@ async function doUserSearch(kw){
       const row=document.createElement('div');
       row.className='result-item';row.role='button';row.tabIndex=0;row.dataset.user=u.username;
       row.innerHTML='<span class="avatar sm"></span><span class="result-name"></span>';
-      row.lastChild.textContent=u.username;
-      renderAvatar(row.firstChild,u.username);
+      rememberDisplayName(u.username,u.displayName);
+      const name=displayNameFor(u.username);
+      row.lastChild.textContent=name===u.username?name:name+' (@'+u.username+')';
+      renderAvatar(row.firstChild,name);
       if(u.online)row.firstChild.insertAdjacentHTML('beforeend','<span class="online-dot"></span>');
       row.append(by('closeNewChat').firstElementChild.cloneNode(true));
       row.onclick=()=>openChat(u.username);
@@ -1388,7 +1533,7 @@ async function doUserSearch(kw){
     }
     if(!box.childElementCount){
       if(chatListEl.childElementCount)by('peopleResults').hidden=true;
-      else box.innerHTML='<div class="rp-empty">No matching usernames.</div>';
+      else box.innerHTML='<div class="rp-empty">No matching users.</div>';
     }
   }catch{
     if(userSearch.value.trim()===kw)box.innerHTML='<div class="rp-empty">Search unavailable. Try again.</div>';
@@ -1459,6 +1604,72 @@ document.addEventListener('keydown', e=>{
   }
 });
 cmdk.addEventListener('click', e=>{ if(e.target===cmdk) cmdk.classList.remove('shown'); });
+
+/* A real, shallow browser history for in-app screens. Chats is the root;
+ * all secondary screens share one entry so Back returns to Chats rather than
+ * leaving the app or traversing a long series of previously opened contacts. */
+function createScreenHistory(history, render) {
+  const root=()=>({screen:'chats',peer:null});
+  let account=null, backing=false;
+  function decode(value){
+    if(!value||value.connectChatScreen!==1||value.account!==account)return null;
+    if(!['chats','me','search','chat'].includes(value.screen))return null;
+    if(value.screen==='chat'&&(typeof value.peer!=='string'||!/^\w{4,20}$/.test(value.peer)))return null;
+    return {screen:value.screen,peer:value.screen==='chat'?value.peer:null};
+  }
+  function write(method,route){
+    history[method]({connectChatScreen:1,account,...route},'','/chat');
+  }
+  function resetRoot(){
+    const route=root();backing=false;write('replaceState',route);render(route);
+  }
+  return {
+    start(owner){
+      account=owner;backing=false;
+      const route=decode(history.state);
+      if(route)render(route);else resetRoot();
+    },
+    go(screen, peer=null){
+      if(!account||backing)return;
+      const next=decode({connectChatScreen:1,account,screen,peer});
+      if(!next)return;
+      const current=decode(history.state)||root();
+      if(current.screen===next.screen&&current.peer===next.peer){render(next);return}
+      if(next.screen==='chats'){
+        // The header back button and bottom Chats tab use the same real
+        // Back operation as the browser, keeping Forward history consistent.
+        backing=true;history.back();return;
+      }
+      write(current.screen==='chats'?'pushState':'replaceState',next);
+      render(next);
+    },
+    pop(value){
+      backing=false;
+      const route=decode(value);
+      if(!route)return false;
+      render(route);return true;
+    },
+    resetRoot
+  };
+}
+function renderScreenRoute(route){
+  // Native dialogs can dismiss via system Back; don't retain an old overlay
+  // when history itself changes (including after restoring from BFCache).
+  all('dialog[open]').forEach(dialog=>dialog.close());
+  cmdk.classList.remove('shown');
+  if(route.screen==='chat'){void openChat(route.peer,true);return}
+  if(state.activeChat)closeChat(true);
+  showPage(route.screen,true);
+}
+const screenHistory=createScreenHistory(history,renderScreenRoute);
+window.addEventListener('popstate',event=>{
+  if(!state.me)return;
+  if(screenHistory.pop(event.state))return;
+  // Never restore someone else's former chat history after an account switch.
+  // On an actual page outside /chat, let normal browser navigation proceed.
+  if(location.pathname==='/chat')screenHistory.resetRoot();
+  else location.reload();
+});
 
 /* init auth mode */
 boot();

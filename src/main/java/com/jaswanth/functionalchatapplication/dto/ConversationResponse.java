@@ -12,6 +12,7 @@ import java.time.Instant;
 @Builder
 public class ConversationResponse {
     private String otherUser;
+    private String otherDisplayName;
     private String lastMessage;
     private Instant lastMessageTime;
     private Integer unreadCount;

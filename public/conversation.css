@@ -265,3 +265,30 @@ dialog::backdrop{background:#01051199}
 .download span{min-width:0;overflow-wrap:anywhere}
 .download svg{width:30px;height:30px;padding:6px;border-radius:50%;background:var(--primary);color:white;flex:none}
 .out .download svg{color:var(--primary);background:white}
+
+/* Editable display name and permission offer */
+.profile-name-line{display:flex;align-items:center;justify-content:center;gap:6px;min-width:0}
+.profile-name-line h2{overflow-wrap:anywhere;min-width:0}
+.profile-name-line .icon-btn{width:34px;height:34px;color:var(--brand)}
+.profile-username{font-size:12px;color:var(--text-2);margin-top:3px}
+.profile-dialog{background:var(--sidebar);color:var(--text);border:1px solid var(--line);border-radius:18px;padding:20px;width:min(90vw,360px);max-height:90vh;overflow:auto}
+.profile-dialog h3{font-size:18px;margin-bottom:6px}
+.profile-dialog p{font-size:13px;color:var(--text-2);margin-bottom:15px}
+.profile-dialog label{display:block;margin-bottom:6px;font-size:13px}
+.profile-dialog input{display:block;width:100%;padding:12px;border:1px solid var(--line);background:var(--raised);color:var(--text);border-radius:10px;font:inherit;box-sizing:border-box}
+.profile-dialog-actions,.offer-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:14px}
+.profile-dialog-actions button,.offer-actions button{font-weight:600;border:0;border-radius:9px;padding:9px 13px;background:var(--raised);color:var(--text)}
+#saveProfileName,#enableBackgroundOffer{background:var(--brand);color:white}
+#profileNameError{color:var(--danger);margin:10px 0 0}
+.background-offer{margin:0 var(--pad) 10px;padding:12px;border-radius:14px;border:1px solid var(--line);background:var(--sidebar);flex:none}
+.background-offer strong,.background-offer small{display:block}
+.background-offer small{font-size:12px;color:var(--text-2);margin-top:5px;line-height:1.4}
+#backgroundBell[aria-pressed=true] :is(svg,small){color:var(--brand)}
+#searchHead:not([hidden]) ~ .background-offer{display:none}
+
+/* Password changes use the same accessible settings dialog. */
+#securityDialog h4{font-size:15px;margin:12px 0 6px}
+#securityDialog input{margin-bottom:13px}
+#savePasswordChange{background:var(--brand);color:white}
+#passwordChangeError{color:var(--danger);margin:10px 0 0}
+#guestSecurityActions[hidden]{display:none}

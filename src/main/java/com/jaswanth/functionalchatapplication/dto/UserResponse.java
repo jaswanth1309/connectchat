@@ -7,5 +7,6 @@ import lombok.Getter;
 @Builder
 public class UserResponse {
     private String username;
+    private String displayName;
     private boolean online;
 }

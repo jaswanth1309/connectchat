@@ -2,6 +2,7 @@ package com.jaswanth.functionalchatapplication.service;
 
 import com.jaswanth.functionalchatapplication.Enumeration.MessageStatus;
 import com.jaswanth.functionalchatapplication.dto.ConversationResponse;
+import com.jaswanth.functionalchatapplication.dto.ProfileResponse;
 import com.jaswanth.functionalchatapplication.entity.Conversation;
 import com.jaswanth.functionalchatapplication.exception.ResourceNotFoundException;
 import com.jaswanth.functionalchatapplication.repo.ConversationRepo;
@@ -17,6 +18,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 
 @Service
@@ -100,6 +102,12 @@ public class ConversationService {
             String peer = currentUser.equals(row.getUser1()) ? row.getUser2() : row.getUser1();
             grouped.computeIfAbsent(peer, ignored -> new ArrayList<>()).add(row);
         }
+        var peerNames = new HashMap<String, String>();
+        if (!grouped.isEmpty()) {
+            for (var peer : users.findByUsernameIn(grouped.keySet())) {
+                peerNames.put(peer.getUsername(), ProfileResponse.effectiveName(peer));
+            }
+        }
         var result = new ArrayList<ConversationResponse>();
         grouped.forEach((peer, rows) -> {
             if (rows.size() > 1) {
@@ -107,12 +115,14 @@ public class ConversationService {
                 if (!latest.isEmpty()) {
                     var message = latest.get(0);
                     result.add(ConversationResponse.builder().otherUser(peer)
+                            .otherDisplayName(peerNames.getOrDefault(peer, peer))
                             .lastMessage(message.getContent()).lastMessageTime(message.getTimestamp())
                             .unreadCount(unread(peer, currentUser)).build());
                 }
             } else {
                 Conversation row = rows.get(0);
                 result.add(ConversationResponse.builder().otherUser(peer)
+                            .otherDisplayName(peerNames.getOrDefault(peer, peer))
                         .lastMessage(row.getLastMessage()).lastMessageTime(row.getLastMessageTime())
                         .unreadCount(currentUser.equals(row.getUser1()) ? row.getUnreadCountUser1() : row.getUnreadCountUser2())
                         .build());

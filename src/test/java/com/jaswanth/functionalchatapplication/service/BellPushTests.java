@@ -85,5 +85,7 @@ class BellPushTests {
         assertTrue(service.available("Friend"));
         assertTrue(service.config("Friend",42L).enabled());
         assertFalse(service.config("Friend",43L).enabled());
+        assertTrue(service.config("Friend",43L).selectedElsewhere());
+        assertFalse(service.config("Friend",42L).selectedElsewhere());
     }
 }
