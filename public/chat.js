@@ -986,9 +986,7 @@ document.addEventListener('pointerdown',e=>{
 });
 msgInput.addEventListener('input',resizeComposer);
 
-msgInput.addEventListener('keydown', e=>{
-  if(e.key==='Enter' && !e.isComposing && !e.shiftKey){ e.preventDefault(); sendCurrentMessage(); }
-});
+// Leave Enter to the textarea so both mobile and desktop keyboards insert a line break.
 sendBtn.onclick = sendCurrentMessage;
 
 const mediaPattern=/^attachment:([0-9a-f]{8}-[0-9a-f-]{27}):(.+)$/;
