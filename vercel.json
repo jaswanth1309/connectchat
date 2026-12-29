@@ -1,6 +1,11 @@
 {
   "framework": null,
   "outputDirectory": "public",
+  "git": {
+    "deploymentEnabled": {
+      "cloudflare/connectchat-preview": false
+    }
+  },
   "rewrites": [
     {
       "source": "/auth/session/:action",

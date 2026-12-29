@@ -1,0 +1,338 @@
+import { env, exports } from "cloudflare:workers";
+import { applyD1Migrations, reset } from "cloudflare:test";
+import type { D1Migration } from "cloudflare:test";
+import { expect, it, beforeEach } from "vite-plus/test";
+import { allowed } from "../src/bell.ts";
+
+declare global {
+	namespace Cloudflare {
+		interface Env {
+			MIGRATIONS: Array<D1Migration>;
+		}
+	}
+}
+const origin = "http://127.0.0.1:4173",
+	pw = "LocalTest!93";
+type Login = { accessToken: string; refreshToken: string; me: string };
+type Msg = {
+	id: number;
+	sender: string;
+	receiver: string;
+	content: string;
+	replyToId: number;
+	status: string;
+};
+beforeEach(async () => {
+	await reset();
+	await applyD1Migrations(env.DB, env.MIGRATIONS);
+});
+function isForm(v: unknown): v is FormData {
+	return Object.prototype.toString.call(v) === "[object FormData]";
+}
+function api(path: string, method = "GET", data?: unknown, token = "", cookie = "", site = origin) {
+	const headers = new Headers({ Origin: site, "X-ConnectChat": "web" });
+	if (token) {
+		headers.set("Authorization", "Bearer " + token);
+	}
+	if (cookie) {
+		headers.set("Cookie", cookie);
+	}
+	const form = isForm(data) ? data : undefined;
+	if (!form) {
+		headers.set("Content-Type", "application/json");
+	}
+	return exports.default.fetch("https://chat.example" + path, {
+		method,
+		headers,
+		body: form ?? JSON.stringify(data),
+	});
+}
+async function signIn(username: string, web = true) {
+	const payload = { username, password: pw };
+	const response = await api("/auth/register", "POST", payload);
+	expect(response.status).toBe(201);
+	const res = await api(web ? "/auth/session/login" : "/auth/login", "POST", payload);
+	expect(res.status).toBe(200);
+	const row = await res.json<Login>();
+	return {
+		token: row.accessToken,
+		refresh: row.refreshToken,
+		cookie: res.headers.get("Set-Cookie")?.split(";")[0] ?? "",
+	};
+}
+it("issues and revokes first-party sessions, rejects a different origin", async () => {
+	const a = await signIn("Alpha");
+	expect(a.cookie).toMatch(/^cc-device=[a-f0-9]{64}$/);
+	expect(
+		(await api("/users/me", "GET", undefined, a.token, "", "https://other.example")).status,
+	).toBe(403);
+	const restored = await api("/auth/session/restore", "POST", {}, "", a.cookie);
+	expect(restored.status).toBe(200);
+	expect(restored.headers.get("Set-Cookie")).toContain("HttpOnly; SameSite=Strict");
+	expect((await restored.json<Login>()).me).toBe("Alpha");
+	expect((await api("/auth/session/logout", "POST", {}, "", a.cookie)).status).toBe(204);
+	expect((await api("/users/me", "GET", undefined, a.token)).status).toBe(401);
+});
+it("rotates tab-local refresh credentials once", async () => {
+	const a = await signIn("Guest_123456789a", false);
+	const refresh = () => api("/auth/refresh", "POST", { refreshToken: a.refresh });
+	expect((await refresh()).status).toBe(200);
+	expect((await refresh()).status).toBe(401);
+	expect((await api("/users/me", "GET", undefined, a.token)).status).toBe(401);
+});
+it("persists one message on retry and preserves a reply after unsend", async () => {
+	const a = await signIn("Alpha"),
+		b = await signIn("Bravo");
+	const send = () =>
+		api(
+			"/messages",
+			"POST",
+			{ receiver: "Bravo", content: "Hey\nfriend", clientMessageId: key },
+			a.token,
+		);
+	const key = crypto.randomUUID();
+	const [one, two] = await Promise.all([send(), send()]);
+	expect(one.status).toBe(200);
+	const msg = await one.json<Msg>();
+	expect((await two.json<Msg>()).id).toBe(msg.id);
+	const c = await api("/conversations", "GET", undefined, b.token);
+	expect(await c.json()).toMatchObject([{ otherUser: "Alpha", unreadCount: 1 }]);
+	const response = await api(
+		"/messages",
+		"POST",
+		{ receiver: "Alpha", content: "reply", replyToId: msg.id },
+		b.token,
+	);
+	expect((await response.json<Msg>()).replyToId).toBe(msg.id);
+	expect((await api("/messages/" + msg.id, "DELETE", undefined, b.token)).status).toBe(404);
+	expect((await api("/messages/" + msg.id, "PUT", { content: "edited" }, a.token)).status).toBe(
+		200,
+	);
+	expect((await api("/messages/" + msg.id, "DELETE", undefined, a.token)).status).toBe(200);
+	const history = await api("/messages/history?receiver=Bravo", "GET", undefined, a.token);
+	expect(await history.json()).toMatchObject([{ replyToId: msg.id, content: "reply" }]);
+});
+it("accepts a private file and removes its object after unsend", async () => {
+	const a = await signIn("Alpha"),
+		b = await signIn("Bravo"),
+		c = await signIn("Charlie");
+	const form = new FormData();
+	form.append("file", new File(["private"], "memo.txt", { type: "text/plain" }));
+	form.append("receiver", "Bravo");
+	const uploaded = await api("/media/send", "POST", form, a.token);
+	expect(uploaded.status).toBe(200);
+	const m = await uploaded.json<Msg>();
+	const url = "/media/" + m.content.split(":")[1];
+	expect((await api(url, "GET", undefined, c.token)).status).toBe(404);
+	expect(await (await api(url, "GET", undefined, b.token)).text()).toBe("private");
+	expect((await api("/messages/" + m.id, "DELETE", undefined, a.token)).status).toBe(200);
+	expect((await env.MEDIA.list()).objects.length).toBe(0);
+});
+it("only accepts supported HTTPS push providers", () => {
+	expect(allowed("https://fcm.googleapis.com/fcm/send/demo")).toBe(true);
+	expect(allowed("https://fcm.googleapis.com.example.org/fcm/send/demo")).toBe(false);
+	expect(allowed("https://other@web.push.apple.com/x")).toBe(false);
+	expect(allowed("http://web.push.apple.com/x")).toBe(false);
+});
+
+const queues = ["messages", "read-receipts", "typing", "viewing", "bell", "message-changes"];
+async function openSocket(name: string) {
+	const res = await exports.default.fetch(
+		"https://chat.example/ws-native?as=" + encodeURIComponent(name),
+		{
+			headers: {
+				Upgrade: "websocket",
+				Origin: origin,
+				"Sec-WebSocket-Protocol": "v12.stomp",
+			},
+		},
+	);
+	expect(res.status).toBe(101);
+	const ws = res.webSocket;
+	if (!ws) {
+		throw new Error("Expected socket");
+	}
+	ws.accept();
+	return ws;
+}
+function waitMessage(ws: WebSocket, match: string) {
+	return new Promise<string>((resolve, reject) => {
+		const end = setTimeout(() => {
+			ws.removeEventListener("message", listen);
+			reject(new Error("Timed out waiting for " + match));
+		}, 2200);
+		function listen(e: MessageEvent) {
+			if (typeof e.data !== "string" || !e.data.includes(match)) {
+				return;
+			}
+			clearTimeout(end);
+			ws.removeEventListener("message", listen);
+			resolve(e.data);
+		}
+		ws.addEventListener("message", listen);
+	});
+}
+function waitClose(ws: WebSocket) {
+	return new Promise<number>((resolve) => {
+		ws.addEventListener("close", (e) => resolve(e.code), { once: true });
+	});
+}
+function emit(ws: WebSocket, command: string, body: unknown) {
+	ws.send(
+		"SEND\ndestination:/app/" +
+			command +
+			"\ncontent-type:application/json\n\n" +
+			JSON.stringify(body) +
+			"\0",
+	);
+}
+async function subscribe(name: string, token: string) {
+	const ws = await openSocket(name);
+	const connected = waitMessage(ws, "CONNECTED\n");
+	ws.send("CONNECT\nAuthorization:Bearer " + token + "\n\n\0");
+	await connected;
+	queues.forEach((t, i) =>
+		ws.send("SUBSCRIBE\nid:sub-" + i + "\ndestination:/user/queue/" + t + "\nack:auto\n\n\0"),
+	);
+	await expect.poll(() => exports.Inbox.getByName(name).connected()).toBe(true);
+	return ws;
+}
+it("binds a socket to the signed user and closes the right session at logout", async () => {
+	const a = await signIn("Alpha");
+	const wrong = await openSocket("Bravo");
+	const closed = waitClose(wrong);
+	wrong.send("CONNECT\nAuthorization:Bearer " + a.token + "\n\n\0");
+	expect(await closed).toBe(1008);
+	const ws = await subscribe("Alpha", a.token);
+	const revoked = waitClose(ws);
+	expect((await api("/auth/session/logout", "POST", {}, "", a.cookie)).status).toBe(204);
+	expect(await revoked).toBe(1008);
+	expect(await exports.Inbox.getByName("Alpha").connected()).toBe(false);
+});
+it("delivers offline messages, receipts, typing, viewing, foreground bell and edits across two sockets", async () => {
+	const a = await signIn("Alpha"),
+		b = await signIn("Bravo");
+	const alice = await subscribe("Alpha", a.token);
+	const initial = await api("/messages", "POST", { receiver: "Bravo", content: "hi" }, a.token);
+	const m = await initial.json<Msg>();
+	expect(m.status).toBe("SENT");
+	const bob = await subscribe("Bravo", b.token);
+	try {
+		const delivered = waitMessage(alice, "subscription:sub-1");
+		emit(bob, "inbox", {});
+		expect(await delivered).toContain('"status":"DELIVERED"');
+		const seen = waitMessage(alice, "subscription:sub-1");
+		emit(bob, "read-messages", { sender: "Alpha", throughId: m.id });
+		expect(await seen).toContain('"status":"READ"');
+		const typing = waitMessage(bob, "subscription:sub-2");
+		emit(alice, "bell-ready", { enabled: true });
+		emit(alice, "typing", { receiver: "Bravo" });
+		expect(await typing).toContain('"sender":"Alpha"');
+		emit(alice, "viewing", { receiver: "Bravo" });
+		await expect.poll(() => exports.Inbox.getByName("Alpha").isViewing("Bravo")).toBe(true);
+		const here = waitMessage(alice, '"active":true');
+		emit(bob, "viewing", { receiver: "Alpha" });
+		expect(await here).toContain("subscription:sub-3");
+		const bell = waitMessage(alice, "subscription:sub-4");
+		emit(bob, "bell", { receiver: "Alpha" });
+		expect(await bell).toContain('"sound":"ting"');
+		const message = waitMessage(bob, "subscription:sub-0");
+		emit(alice, "private-message", { receiver: "Bravo", content: "online" });
+		expect(await message).toContain('"status":"DELIVERED"');
+		const updated = waitMessage(bob, "subscription:sub-5");
+		expect((await api("/messages/" + m.id, "PUT", { content: "fixed" }, a.token)).status).toBe(200);
+		expect(await updated).toContain('"content":"fixed"');
+	} finally {
+		alice.close();
+		bob.close();
+	}
+});
+it("keeps last seen private and rejects cross-chat replies and edits beyond five minutes", async () => {
+	const a = await signIn("Alpha"),
+		b = await signIn("Bravo"),
+		c = await signIn("Charlie");
+	const response = await api("/messages", "POST", { receiver: "Bravo", content: "hello" }, a.token);
+	const m = await response.json<Msg>();
+	const presence = async (token: string) =>
+		(await api("/users/me/presence", "POST", { peer: "Alpha" }, token)).json();
+	const stamp = new Date(Date.now() - 360_000).toISOString();
+	await env.DB.prepare("UPDATE users SET last_seen=? WHERE username='Alpha'").bind(stamp).run();
+	expect(await presence(b.token)).toMatchObject({ peer: { lastSeen: stamp } });
+	expect(await presence(c.token)).toMatchObject({ peer: { lastSeen: null } });
+	await api("/users/me/privacy", "PUT", { showLastSeen: false }, a.token);
+	expect(await presence(b.token)).toMatchObject({ peer: { lastSeen: null } });
+	expect(
+		(await api("/messages", "POST", { receiver: "Bravo", content: "x", replyToId: m.id }, c.token))
+			.status,
+	).toBe(404);
+	await env.DB.prepare("UPDATE message SET timestamp=? WHERE id=?").bind(stamp, m.id).run();
+	expect((await api("/messages/" + m.id, "PUT", { content: "changed" }, a.token)).status).toBe(410);
+	expect((await api("/messages/" + m.id, "DELETE", undefined, a.token)).status).toBe(410);
+});
+
+it("keeps the device session when a registered user changes password and profile", async () => {
+	const a = await signIn("Alpha");
+	const newPassword = "NewPassword3!";
+	const profile = await api("/users/me", "PUT", { displayName: "A name" }, a.token);
+	expect(await profile.json()).toMatchObject({ displayName: "A name" });
+	const change = await api(
+		"/users/me/password",
+		"PUT",
+		{ currentPassword: pw, newPassword },
+		a.token,
+	);
+	expect(change.status).toBe(204);
+	expect((await api("/auth/session/restore", "POST", {}, "", a.cookie)).status).toBe(200);
+	expect(
+		(await api("/auth/session/login", "POST", { username: "Alpha", password: pw })).status,
+	).toBe(401);
+	expect(
+		(await api("/auth/session/login", "POST", { username: "Alpha", password: newPassword })).status,
+	).toBe(200);
+});
+it("exchanges a legacy session once and refuses a replay", async () => {
+	const a = await signIn("Alpha", false);
+	const upgrade = () => api("/auth/session/upgrade", "POST", { refreshToken: a.refresh });
+	const web = await upgrade();
+	expect(web.status).toBe(200);
+	expect(web.headers.get("Set-Cookie")).toContain("cc-device=");
+	expect((await upgrade()).status).toBe(401);
+	expect((await api("/users/me", "GET", undefined, a.token)).status).toBe(401);
+});
+it("limits private media to 900000 bytes and 20 stored files per sender", async () => {
+	const a = await signIn("Alpha");
+	await signIn("Bravo");
+	function put(size: number) {
+		const data = new FormData();
+		data.append("file", new File([new Uint8Array(size)], "test.png", { type: "image/png" }));
+		data.append("receiver", "Bravo");
+		return api("/media/send", "POST", data, a.token);
+	}
+	expect((await put(900_001)).status).toBe(400);
+	expect((await put(900_000)).status).toBe(200);
+	for (let i = 1; i < 20; i++) {
+		expect((await put(5)).status).toBe(200);
+	}
+	expect((await put(5)).status).toBe(429);
+	expect((await env.MEDIA.list()).objects.length).toBe(20);
+});
+it("accepts a supported device subscription and removes it on logout without sending a push", async () => {
+	const a = await signIn("Alpha");
+	const info = await api("/bell/push", "GET", undefined, a.token);
+	const { publicKey } = await info.json<{ publicKey: string }>();
+	const register = await api(
+		"/bell/push",
+		"POST",
+		{
+			endpoint: "https://fcm.googleapis.com/fcm/send/synthetic",
+			keys: { p256dh: publicKey, auth: "AAAAAAAAAAAAAAAAAAAAAA" },
+		},
+		a.token,
+	);
+	expect(register.status).toBe(204);
+	expect(await (await api("/bell/push", "GET", undefined, a.token)).json()).toMatchObject({
+		enabled: true,
+	});
+	await api("/auth/session/logout", "POST", {}, "", a.cookie);
+	expect(await env.DB.prepare("SELECT count(*) n FROM bell_subscription").first("n")).toBe(0);
+});

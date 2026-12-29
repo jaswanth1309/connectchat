@@ -6,6 +6,7 @@ Dockerfile
 .git/
 .env*
 target/
+cloudflare/
 *.md
 billing-service/
 patient-service/
