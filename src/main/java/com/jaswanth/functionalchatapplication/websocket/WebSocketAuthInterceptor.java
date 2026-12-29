@@ -60,6 +60,7 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
             boolean allowed = StompCommand.SUBSCRIBE.equals(accessor.getCommand())
                 ? "/user/queue/messages".equals(dest) || "/user/queue/typing".equals(dest) || "/user/queue/read-receipts".equals(dest)
                     || "/user/queue/viewing".equals(dest) || "/user/queue/bell".equals(dest)
+                    || "/user/queue/message-changes".equals(dest)
                 : "/app/private-message".equals(dest) || "/app/typing".equals(dest) || "/app/read-messages".equals(dest)
                     || "/app/viewing".equals(dest) || "/app/inbox".equals(dest)
                     || "/app/bell".equals(dest) || "/app/bell-ready".equals(dest);

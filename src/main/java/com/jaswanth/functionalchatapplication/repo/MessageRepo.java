@@ -13,6 +13,19 @@ import java.util.List;
 public interface MessageRepo
         extends JpaRepository<Message, Long> {
     boolean existsBySenderAndReceiver(String sender, String receiver);
+    boolean existsBySenderAndReceiverAndContentStartingWith(String sender, String receiver, String prefix);
+
+    @Query("select m.receiver from Message m where m.id = :id and m.sender = :sender")
+    java.util.Optional<String> recipientOf(@Param("id") long id, @Param("sender") String sender);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    java.util.Optional<Message> findByIdAndSender(Long id, String sender);
+
+    @Query("""
+            select m from Message m where (m.sender = :a and m.receiver = :b)
+            or (m.sender = :b and m.receiver = :a) order by m.timestamp desc, m.id desc
+            """)
+    List<Message> latest(@Param("a") String a, @Param("b") String b, org.springframework.data.domain.Pageable page);
 
     @Query("""
             SELECT m FROM Message m

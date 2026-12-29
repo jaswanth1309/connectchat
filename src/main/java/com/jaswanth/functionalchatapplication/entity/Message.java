@@ -28,6 +28,7 @@ public class Message {
     @Column(length = 1000)
     private String content;
     private Instant timestamp;
+    private Instant editedAt;
     @Enumerated(EnumType.STRING)
     private MessageStatus status;
     private Long replyToId;
