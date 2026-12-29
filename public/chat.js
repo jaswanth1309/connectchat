@@ -110,7 +110,10 @@ async function refreshSession(){
     const data=await res.json();
     if(!state.me||!data.accessToken)return false;
     if(data.me&&data.me!==state.me){location.reload();return false}
+    const previousToken=state.accessToken;
     state.accessToken=data.accessToken;
+    // A new credential needs a new authenticated socket, not the old session.
+    if(previousToken!==state.accessToken && (socket?.readyState===WebSocket.OPEN || socket?.readyState===WebSocket.CONNECTING))socket.close(1000,'Session refreshed');
     if(state.guest)state.refreshToken=data.refreshToken;
     saveSession();
     clearTimeout(refreshRetry);
@@ -265,7 +268,7 @@ function enterApp(){
 
 document.getElementById('logoutBtn').onclick=async()=>{
   try{
-    const res=state.guest?await api('/auth/logout',{method:'POST',body:JSON.stringify({refreshToken:state.refreshToken})},false)
+    const res=state.guest?await fetch(API_BASE+'/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({refreshToken:state.refreshToken})})
       :await device('logout');
     if(!res.ok&&res.status!==401)throw Error();
     leaveAccount();
@@ -1036,7 +1039,7 @@ function connectWS(){
   if(!state.me||socket?.readyState===WebSocket.CONNECTING||socket?.readyState===WebSocket.OPEN)return;
   const url=new URL(API_BASE);
   socket=new WebSocket(API_BASE.replace(/^http/,'ws')+'/ws-native',['v12.stomp']);
-  let buffer='';
+  let buffer='',authRejected=false;
   const ws=socket,deadline=setTimeout(()=>{if(!state.wsConnected)ws.close()},12000);
   ws.onopen=()=>frame('CONNECT',{'accept-version':'1.2',host:url.host,'heart-beat':'0,0',Authorization:'Bearer '+state.accessToken});
   ws.onmessage=e=>{
@@ -1073,15 +1076,17 @@ function connectWS(){
         }else if(head.includes('subscription:sub-3')){
           if(msg.sender===state.activeChat&&!document.hidden)setHere(!!msg.active);
         }else messageArrived(msg);
-      }else if(packet.startsWith('ERROR'))ws.close();
+      }else if(packet.startsWith('ERROR')){authRejected=true;ws.close();}
     }
   };
-  ws.onclose=()=>{
+  ws.onclose=async event=>{
     clearTimeout(deadline);if(socket!==ws)return;
     bellButton.disabled=true;
     state.wsConnected=false;setHere(false);if(!state.me)return;
     by('connBanner').classList.add('shown');one('.who .status').textContent='Reconnecting';
     clearTimeout(reconnectTimer);
+    if(authRejected||event.code===1008)await tryRefresh();
+    if(socket!==ws||!state.me)return;
     reconnectTimer=setTimeout(connectWS,Math.min(30000,1500*2**Math.min(5,tries++)));
   };
 }
@@ -1092,20 +1097,37 @@ document.addEventListener('visibilitychange',()=>{
   if(!document.hidden){connectWS();syncChats();scheduleRead()}
 });
 window.addEventListener('online',()=>{if(state.me){connectWS();syncChats();pollPresence()}});
+// Keep a retry key with an unconfirmed send. A repeated request uses the same key
+// so a response lost after commit does not send the message twice.
+const pendingSends=new Map();
 async function sendBody(content,receiver,reply=null){
   if(!content||!receiver)return false;
+  const signature=JSON.stringify([state.me,receiver,content,reply?.id||null]);
+  let clientMessageId=pendingSends.get(signature);
+  if(!clientMessageId){
+    clientMessageId=crypto.randomUUID();
+    pendingSends.set(signature,clientMessageId);
+  }
   try{
-    const payload={receiver,content,replyToId:reply?.id||null};
-    const lastId=state.messages[receiver]?.at(-1)?.id||0;
-    if(transmit('private-message',payload)){
-      setTimeout(()=>{if(!state.messages[receiver]?.some(m=>m.id>lastId&&m.sender===state.me&&m.content===content))syncChats()},2800);
-    }else{
-      const res=await api('/messages',{method:'POST',body:JSON.stringify(payload)});
-      if(!res.ok)throw Error();
-      messageArrived(await res.json());
+    const payload={receiver,content,replyToId:reply?.id||null,clientMessageId};
+    // REST returns the persisted message. A socket frame alone is not an acknowledgement.
+    const res=await api('/messages',{method:'POST',body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
+    if(!res.ok){
+      if(res.status>=400&&res.status<500&&res.status!==408&&res.status!==429)pendingSends.delete(signature);
+      throw Error('Message send was rejected.');
     }
+    const saved=await res.json();
+    if(!saved?.id || saved.sender!==state.me || saved.receiver!==receiver)throw Error('No send confirmation.');
+    pendingSends.delete(signature);
+    try{messageArrived(saved)}catch{syncChats()}
     return true;
-  }catch{toast('Could not send your message. Try again.','error');return false}
+  }catch{
+    // A private queue echo can confirm the same committed request if its HTTP reply was lost.
+    if(state.messages[receiver]?.some(m=>m.sender===state.me&&m.clientMessageId===clientMessageId)){
+      pendingSends.delete(signature);return true;
+    }
+    toast('Message not confirmed. Your draft is kept; tap Send to retry.','error');return false;
+  }
 }
 async function sendCurrentMessage(){
   if(editing)return saveEdit();
@@ -1114,12 +1136,15 @@ async function sendCurrentMessage(){
   if(!message.trim()||sendBtn.disabled)return;
   sendBtn.disabled=true;
   const reply=state.reply;
-  if(await sendBody(message.trim(),receiver,reply)&&msgInput.value===message&&receiver===state.activeChat){
-    if(state.reply===reply)chooseReply(null,false);
-    msgInput.value='';resizeComposer();hideExtras();
+  try{
+    if(await sendBody(message.trim(),receiver,reply)&&msgInput.value===message&&receiver===state.activeChat){
+      if(state.reply===reply)chooseReply(null,false);
+      msgInput.value='';resizeComposer();hideExtras();
+    }
+  }finally{
+    sendBtn.disabled=false;
+    if(state.activeChat===receiver)msgInput.focus({preventScroll:true});
   }
-  sendBtn.disabled=false;
-  if(state.activeChat===receiver)msgInput.focus({preventScroll:true});
 }
 msgInput.addEventListener('input',()=>{
   if(state.activeChat&&Date.now()-lastTyped>1100){transmit('typing',{receiver:state.activeChat});lastTyped=Date.now()}
@@ -1148,11 +1173,13 @@ async function upload(file,receiver){
   const form=new FormData();form.append('receiver',receiver);form.append('file',file);
   by('attachBtn').disabled=true;
   try{
-    const result=await api('/media',{method:'POST',body:form});
-    if(!result.ok)throw Error(result.status===429?'Upload limit reached.':'Use a supported image, audio, PDF or text file.');
-    const {id}=await result.json();
-    const sent=await sendBody('attachment:'+id+':'+file.name.replace(/[\r\n]/g,' ').slice(0,100),receiver,reply);
-    if(sent&&reply===state.reply&&receiver===state.activeChat)chooseReply(null,false);
+    if(reply?.id)form.append('replyToId',String(reply.id));
+    const result=await api('/media/send',{method:'POST',body:form});
+    if(!result.ok)throw Error(result.status===429?'Upload limit reached.':'Could not send this attachment. Use a supported image, audio, PDF or text file.');
+    const saved=await result.json();
+    if(!saved?.id)throw Error('Attachment send not confirmed. Check the chat before retrying.');
+    messageArrived(saved);
+    if(reply===state.reply&&receiver===state.activeChat)chooseReply(null,false);
   }catch(e){toast(e.message,'error')}finally{by('attachBtn').disabled=false}
 }
 const urls=new Set();

@@ -8,7 +8,7 @@ Jaswanth Ravilla's deployment of the Spring Boot chat project. Connect uses Java
 
 Open **Start Chatting Now** in two separate tabs. Continue as a guest in each. Tap the search icon in **Chats** and find the other tab's username. Sign up with a username and password for access across devices. Guest credentials only work for the current tab. As with registered accounts, guest usernames and messages persist on the server. This portfolio demo is not for sensitive material.
 
-The interactive landing-page preview is local. The dashboard uses the API, saves messages and subscribes to private queues. If WebSocket connectivity is unavailable it switches to HTTP with periodic sync. Media uploads support common images, audio clips, text and PDF up to 900 KB each, with a 20-file cap per account.
+The interactive landing-page preview is local. The dashboard sends text messages through an acknowledged HTTP request and subscribes to private queues for real-time updates. An unconfirmed send retains the draft and its retry key; repeating the same request does not create another message. If WebSocket connectivity is unavailable, periodic sync recovers state. Media uploads support common images, audio clips, text and PDF up to 900 KB each, with a 20-file cap per account. The current client stores each attachment and its message in one transaction.
 
 ## Conversations
 
@@ -20,7 +20,7 @@ The interactive landing-page preview is local. The dashboard uses the API, saves
 - One check means sent, two grey checks mean delivered, and two blue checks mean read. Read receipts are bounded by the last visible message. Hidden tabs do not mark incoming messages as read.
 - When both participants view the same conversation, the header shows **In this chat**. A chat change, hidden tab, disconnect or expired viewing heartbeat clears the indicator.
 - The database keeps messages until unsent. Replies reference the original ID. Edits update the existing message and its nullable `edited_at` field.
-- Registered accounts stay signed in per browser. Visiting the app renews a 365-day device cookie. Sign out on shared devices. Clearing site data, using private browsing, or letting a session expire can require signing in again. The app keeps the access token in memory and stores only a hash of the device credential in PostgreSQL. Guests stay tab-local.
+- Registered accounts stay signed in per browser. Visiting the app renews a 365-day device cookie. Sign out on shared devices. Clearing site data, using private browsing, or letting a session expire can require signing in again. The app keeps the access token in memory and stores only a hash of the device credential in PostgreSQL. Guests stay tab-local. New WebSocket sessions are rechecked against access-token expiry and the device session; an expired or revoked session is disconnected.
 
 ## Local setup
 
@@ -29,6 +29,6 @@ The interactive landing-page preview is local. The dashboard uses the API, saves
 3. Run `npx serve -s public -l 4173` for the web files with SPA routing, then visit http://127.0.0.1:4173.
 4. Set the production API origin in public/chat.js and the same-origin /auth/session rewrite in vercel.json for a new deployment. Use HTTPS in production. The frontend is deployed on Vercel and the server on Railway. Do not include credentials in the frontend.
 
-Run `mvn test` to check reply scoping and multi-session presence. To verify the UI, open two separate browser profiles, exchange a message, and check the receipt before and after entering the chat. Reopen the browser to verify the session and the quoted message.
+Run `./mvnw test` with JDK 21 to check message interactions, bell delivery, device expiry, first-message concurrency, retries and transactional media sends. Run `node --test tests/message-send.test.cjs` for the browser send regressions. To verify the UI, open two separate browser profiles, exchange a message, and check the receipt before and after entering the chat. Reopen the browser to verify the session and the quoted message.
 
 The Google OAuth integration is optional and disabled on the demo. Basic health is exposed at /actuator/health.
