@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+<meta name="theme-color" content="#020512" />
 <title>ConnectChat</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -74,122 +75,6 @@ input,textarea{font-family:inherit;}
   padding:10px 12px;border-radius:var(--radius-sm);font-size:13px;margin-bottom:var(--sp3);display:none;}
 .hint{font-size:11.5px;color:var(--text-2);margin-top:6px;line-height:1.5;}
 
-/* ============ APP SHELL ============ */
-#app{display:none;height:100vh;grid-template-columns:25% 55% 20%;}
-#app.shown{display:grid;}
-@media (max-width:1100px){#app.shown{grid-template-columns:30% 70% 0;}#rightPanel{display:none;}}
-@media (max-width:760px){#app.shown{grid-template-columns:100% 0 0;}#centerArea,#rightPanel{display:none;}
-  #app.shown.mobile-chat-open{grid-template-columns:0 100% 0;}
-  #app.shown.mobile-chat-open #centerArea{display:flex;}
-  #app.shown.mobile-chat-open #sidebar{display:none;}}
-
-/* ---- SIDEBAR ---- */
-#sidebar{background:var(--sidebar);border-right:1px solid var(--border);display:flex;flex-direction:column;min-width:0;}
-.sb-top{padding:var(--sp4) var(--sp3) var(--sp2);}
-.sb-logo{display:flex;align-items:center;gap:10px;margin-bottom:var(--sp3);}
-.sb-logo .mark{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,var(--primary),var(--accent));
-  display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;font-size:14px;}
-.sb-logo .word{font-weight:800;font-size:17px;letter-spacing:-0.02em;}
-.search-bar{position:relative;margin-bottom:var(--sp2);}
-.search-bar input{width:100%;padding:9px 12px 9px 36px;border-radius:10px;border:1px solid var(--border);
-  background:var(--card);color:var(--text);font-size:13.5px;outline:none;}
-.search-bar input:focus{border-color:var(--primary);}
-.search-bar svg{position:absolute;left:11px;top:50%;transform:translateY(-50%);opacity:0.55;}
-.btn-newchat{width:100%;padding:9px;border-radius:10px;border:none;background:var(--primary);color:#fff;
-  font-weight:600;font-size:13.5px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;
-  transition:background .15s;}
-.btn-newchat:hover{background:var(--accent);}
-.chatlist{flex:1;overflow-y:auto;padding:var(--sp1) var(--sp2);}
-.chat-item{display:flex;align-items:center;gap:11px;padding:10px;border-radius:var(--radius-sm);cursor:pointer;
-  transition:background .12s;position:relative;margin-bottom:2px;}
-.chat-item:hover{background:var(--card);}
-.chat-item.active{background:var(--card);box-shadow:inset 3px 0 0 var(--primary);}
-.avatar{width:44px;height:44px;border-radius:50%;background:linear-gradient(135deg,#334155,#1e293b);
-  display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;color:var(--text);
-  flex-shrink:0;position:relative;}
-.avatar.sm{width:34px;height:34px;font-size:12.5px;}
-.avatar.lg{width:72px;height:72px;font-size:24px;}
-.online-dot{position:absolute;bottom:0;right:0;width:11px;height:11px;border-radius:50%;background:var(--success);
-  border:2.5px solid var(--sidebar);animation:pulse 2s infinite;}
-@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(34,197,94,0.5);}70%{box-shadow:0 0 0 5px rgba(34,197,94,0);}100%{box-shadow:0 0 0 0 rgba(34,197,94,0);}}
-.chat-item-body{flex:1;min-width:0;}
-.chat-item-top{display:flex;justify-content:space-between;align-items:baseline;}
-.chat-item-name{font-weight:600;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.chat-item-time{font-size:11px;color:var(--text-2);flex-shrink:0;margin-left:6px;}
-.chat-item-preview{font-size:12.5px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;}
-.unread-badge{background:var(--primary);color:#fff;font-size:10.5px;font-weight:700;border-radius:20px;
-  min-width:19px;height:19px;display:flex;align-items:center;justify-content:center;padding:0 5px;margin-left:6px;}
-.sb-bottom{padding:var(--sp3);border-top:1px solid var(--border);display:flex;align-items:center;gap:10px;}
-.sb-bottom .who{flex:1;min-width:0;}
-.sb-bottom .who .name{font-weight:600;font-size:13.5px;}
-.sb-bottom .who .status{font-size:11.5px;color:var(--success);}
-.icon-btn{width:34px;height:34px;border-radius:9px;border:none;background:transparent;color:var(--text-2);
-  display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .12s,color .12s;flex-shrink:0;}
-.icon-btn:hover{background:var(--card);color:var(--text);}
-.icon-btn.active-toggle{color:var(--warning);}
-
-/* ---- CENTER CHAT ---- */
-#centerArea{background:var(--bg);display:flex;flex-direction:column;min-width:0;border-right:1px solid var(--border);}
-.chat-header{padding:var(--sp3) var(--sp4);display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--border);}
-.chat-header .back-btn{display:none;}
-@media (max-width:760px){.chat-header .back-btn{display:flex;}}
-.chat-header-info{flex:1;min-width:0;}
-.chat-header-name{font-weight:700;font-size:16px;}
-.chat-header-status{font-size:12px;color:var(--text-2);}
-.chat-header-status.online{color:var(--success);}
-.chat-header-actions{display:flex;gap:6px;}
-
-.empty-state{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--text-2);gap:10px;}
-.empty-state .mark{width:64px;height:64px;border-radius:18px;background:linear-gradient(135deg,var(--primary),var(--accent));
-  display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;font-size:26px;opacity:0.9;}
-.empty-state h3{color:var(--text);margin:0;font-size:17px;}
-.empty-state p{margin:0;font-size:13.5px;}
-
-.messages{flex:1;overflow-y:auto;padding:var(--sp4);display:flex;flex-direction:column;gap:2px;}
-.date-sep{text-align:center;margin:var(--sp3) 0;position:relative;}
-.date-sep span{background:var(--card);color:var(--text-2);font-size:11.5px;font-weight:600;padding:4px 12px;border-radius:20px;}
-.msg-row{display:flex;margin-bottom:10px;}
-
-.msg-row.out{justify-content:flex-end;}
-.bubble{max-width:65%;padding:10px 14px;border-radius:var(--radius);font-size:15px;line-height:1.5;position:relative;
-  box-shadow:var(--shadow-sm);word-wrap:break-word;}
-.msg-row.in .bubble{background:var(--card);border-bottom-left-radius:4px;}
-.msg-row.out .bubble{background:var(--primary);color:#fff;border-bottom-right-radius:4px;}
-.bubble .meta{display:flex;gap:5px;align-items:center;justify-content:flex-end;font-size:10.5px;margin-top:4px;opacity:0.7;}
-.msg-row.in .bubble .meta{color:var(--text-2);}
-.ticks{display:inline-flex;}
-
-.typing-row{display:flex;align-items:center;gap:6px;padding:4px 0 4px var(--sp4);color:var(--text-2);font-size:12.5px;}
-.typing-dots{display:flex;gap:3px;}
-.typing-dots span{width:5px;height:5px;border-radius:50%;background:var(--text-2);animation:blink 1.2s infinite;}
-.typing-dots span:nth-child(2){animation-delay:.2s;}
-.typing-dots span:nth-child(3){animation-delay:.4s;}
-@keyframes blink{0%,80%,100%{opacity:0.2;}40%{opacity:1;}}
-
-.composer{padding:var(--sp3) var(--sp4) var(--sp4);}
-.composer-inner{display:flex;align-items:flex-end;gap:8px;background:var(--card);border-radius:20px;
-  padding:8px 10px;border:1px solid var(--border);}
-.composer-inner textarea{flex:1;resize:none;border:none;background:transparent;color:var(--text);
-  font-size:15px;outline:none;max-height:120px;padding:8px 4px;line-height:1.4;}
-.composer-inner textarea::placeholder{color:var(--text-2);}
-.send-btn{width:38px;height:38px;border-radius:50%;border:none;background:var(--primary);color:#fff;
-  display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;transition:background .15s,transform .1s;}
-.send-btn:hover{background:var(--accent);}
-.send-btn:active{transform:scale(0.92);}
-
-/* ---- RIGHT PANEL ---- */
-#rightPanel{background:var(--sidebar);border-left:1px solid var(--border);overflow-y:auto;padding:var(--sp4);}
-.rp-center{text-align:center;padding-bottom:var(--sp4);border-bottom:1px solid var(--border);margin-bottom:var(--sp4);}
-.rp-center .avatar.lg{margin:0 auto var(--sp2);}
-.rp-center h3{margin:0 0 2px;font-size:17px;}
-.rp-center .status{font-size:12.5px;color:var(--success);}
-.rp-actions{display:flex;justify-content:center;gap:8px;margin-top:var(--sp3);}
-.rp-section{margin-bottom:var(--sp4);}
-.rp-section h4{font-size:12px;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-2);margin:0 0 10px;font-weight:700;}
-.media-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;}
-.media-grid div{aspect-ratio:1;border-radius:8px;background:var(--card);display:flex;align-items:center;justify-content:center;color:var(--text-2);font-size:11px;}
-.rp-empty{font-size:12.5px;color:var(--text-2);background:var(--card);padding:12px;border-radius:var(--radius-sm);}
-
 /* ---- MODAL / OVERLAYS ---- */
 .overlay{position:fixed;inset:0;background:rgba(2,6,23,0.55);display:none;align-items:flex-start;justify-content:center;
   z-index:100;padding-top:12vh;}
@@ -225,7 +110,7 @@ input,textarea{font-family:inherit;}
 </style>
 <link rel="icon" href="/logo.svg">
 <link rel="stylesheet" href="/landing.css">
-<link rel="stylesheet" href="/conversation.css?v=3">
+<link rel="stylesheet" href="/conversation.css?v=4">
 <meta name="description" content="ConnectChat by Jaswanth Ravilla. Chat in real time with private messaging, presence, voice notes and saved conversations.">
 </head>
 <body>
@@ -245,9 +130,9 @@ input,textarea{font-family:inherit;}
    <div class="previewbar"><i></i><i></i><i></i><code id="siteaddress"></code><span>Live Interactive Demo</span></div>
    <div class="previewin"><aside class="friends">
    <input id="previewSearch" type="search" placeholder="Search users..." aria-label="Search example contacts"><h4>ACTIVE CHATS</h4>
-   <button type="button" class="contactp selected"><span class="ppic">SC</span><span><b>Sarah Chen</b><small>ConnectChat Live</small></span></button>
-   <button type="button" class="contactp"><span class="ppic" style="background:#8755ea">JR</span><span><b>Jaswanth Ravilla</b><small>All systems active.</small></span></button></aside>
-   <div class="previewchat"><div class="chatlogh"><span id="demoPic" class="ppic">SC</span><div><b id="demoWho">Sarah Chen</b><small>● Online</small></div><em>Interactive Preview</em></div>
+   <button type="button" class="contactp selected"><span class="ppic">S</span><span><b>Sarah Chen</b><small>ConnectChat Live</small></span></button>
+   <button type="button" class="contactp"><span class="ppic" style="background:#8755ea">J</span><span><b>Jaswanth Ravilla</b><small>All systems active.</small></span></button></aside>
+   <div class="previewchat"><div class="chatlogh"><span id="demoPic" class="ppic">S</span><div><b id="demoWho">Sarah Chen</b><small>● Online</small></div><em>Interactive Preview</em></div>
    <div class="chatbubs" aria-live="polite"></div><form class="liveform"><input placeholder="Type a sample message…" aria-label="Sample message" maxlength="500" required><button aria-label="Send sample message"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 3l19 9L3 21l3-9ZM6 12h16"/></svg></button></form></div></div>
   </div>
  </section>
@@ -278,129 +163,128 @@ input,textarea{font-family:inherit;}
  </form></div>
 </div>
 <div id="app">
-  <!-- SIDEBAR -->
-  <div id="sidebar">
-    <div class="sb-top">
-      <div class="sb-logo"><span class="ccicon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><path d="M14 5a11 11 0 0 0-9 18l-2 6 8-2A11 11 0 1 0 14 5Z" fill="#ff6059"/><path d="M26 14a11 11 0 1 0 2 22l8 2-2-6a11 11 0 0 0-8-18Z" fill="#ffb336" stroke="#301d2e" stroke-width="1.6"/></svg></span><div class="word">ConnectChat</div></div>
-      <div class="search-bar">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-        <input id="globalSearch" aria-label="Search conversations" placeholder="Search people, messages…" />
+  <aside id="sidebar" aria-label="Connect">
+    <section id="chatsPage">
+      <header id="inboxTop">
+        <div class="wordmark"><svg aria-hidden="true" class="connect-mark" viewBox="0 0 44 44" fill="none">
+ <defs><linearGradient id="connectTone" x1="6" y1="3" x2="37" y2="43" gradientUnits="userSpaceOnUse"><stop stop-color="#498aff"/><stop offset="1" stop-color="#1d53ef"/></linearGradient></defs>
+ <path d="M34 30.3a15 15 0 0 1-11.7 6.2C13.1 36.5 7 30 7 21.9S13.8 7 22.3 7c4.1 0 8 1.6 10.7 4.3 3.1 3.1.9 7.2-2.7 6.3-2.1-.6-3.9-1-6.2-.3a9.7 9.7 0 0 0-6.3 12c1.3 4.6 5.4 7.1 9.6 6.3" stroke="url(#connectTone)" stroke-width="7.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>Connect</div>
+        <button id="newChatBtn" class="icon-btn" aria-label="Search or start a new chat" title="Search or start a new chat"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg></button>
+      </header>
+      <div class="section-head">
+        <h1 id="listHeading">Chats</h1>
+        <button id="unreadFilter" class="icon-btn" aria-label="Filter unread chats" title="Unread chats" aria-pressed="false"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><path d="M2 7h10m6 0h4M2 17h4m6 0h10"/><circle cx="15" cy="7" r="3"/><circle cx="9" cy="17" r="3"/></svg></button>
       </div>
-      <button class="btn-newchat" id="newChatBtn">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>
-        New chat
-      </button>
-    </div>
-    <div class="chatlist" id="chatList"></div>
-    <div class="sb-bottom">
-      <div class="avatar sm" id="meAvatar"></div>
-      <div class="who">
-        <div class="name" id="meName">—</div>
-        <div class="status">Connecting</div>
+      <div id="searchHead" hidden>
+        <header><button id="closeNewChat" class="icon-btn" aria-label="Close search"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><path d="m15 5-7 7 7 7"/></svg></button><h1>Search</h1></header>
+        <label class="people-search"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg><input id="userSearchInput" type="search" placeholder="Name, username or message" aria-label="Search people and messages" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
       </div>
-      <button type="button" class="icon-btn" id="allowBells" aria-pressed="false" aria-label="Receive bell sounds" title="Enable bell sounds">
+      <div class="chatlist">
+        <div id="chatList"></div>
+        <section id="peopleResults" hidden><h2>New chat</h2><div id="userSearchResults"></div></section>
+      </div>
+    </section>
+    <section id="mePage" hidden>
+      <h1>Me</h1>
+      <div class="who"><div class="avatar lg" id="meAvatar"></div>
+        <h2 id="meName"></h2><div class="status" role="status">Connecting</div>
+      </div>
+      <div class="prefs">
+        <button type="button" class="preference" id="allowBells" aria-pressed="false" aria-label="Receive bell sounds" title="Enable bell sounds">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3Z"/><path class="off" d="m16 10 5 5m0-5-5 5"/><path class="on" d="M16 8q4 4 0 8m3-11q6 7 0 14"/></svg>
-      </button>
-      <button class="icon-btn" id="themeToggle" title="Toggle theme">
+      <span>Bell sounds</span><small id="soundValue">Off</small></button>
+        <button class="preference" id="themeToggle" title="Toggle theme">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>
-      </button>
-      <button class="icon-btn" id="logoutBtn" title="Log out">
+      <span>Appearance</span><small id="themeValue"></small></button>
+        <button class="preference" id="logoutBtn" title="Log out">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>
-      </button>
-    </div>
-  </div>
+      <span>Log out</span></button>
+      </div>
+    </section>
+    <nav id="appTabs" aria-label="Main">
+      <button id="chatsTab" aria-current="page"><svg aria-hidden="true" width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><path fill="currentColor" stroke="none" d="M10.1 3C5 3 1.5 6 1.5 10.1c0 2 .9 3.6 2.6 5L2.6 19l5-1.8q1.1.3 2.5.3c4.7 0 8.3-3.3 8.3-7.4C18.4 6.3 14.8 3 10.1 3Z"/><path d="M20.8 10.8a6.2 6.2 0 0 1-1.1 7.1l1 3.1-3.9-1.4a7 7 0 0 1-4.4-.1"/></svg>Chats</button>
+      <button id="meTab"><svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><circle cx="12" cy="7" r="4.5"/><path d="M3.5 21v-1a7 6 0 0 1 7-6h3a7 6 0 0 1 7 6v1Z"/></svg>Me</button>
+    </nav>
+  </aside>
 
   <!-- CENTER -->
   <div id="centerArea">
     <div class="conn-banner" id="connBanner">Reconnecting to live chat. Messages will sync periodically.</div>
     <div id="emptyState" class="empty-state">
-      <span class="ccicon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><path d="M14 5a11 11 0 0 0-9 18l-2 6 8-2A11 11 0 1 0 14 5Z" fill="#ff6059"/><path d="M26 14a11 11 0 1 0 2 22l8 2-2-6a11 11 0 0 0-8-18Z" fill="#ffb336" stroke="#301d2e" stroke-width="1.6"/></svg></span>
+      <div class="empty-mark"><svg aria-hidden="true" class="connect-mark" viewBox="0 0 44 44" fill="none">
+ <defs><linearGradient id="emptyTone" x1="6" y1="3" x2="37" y2="43" gradientUnits="userSpaceOnUse"><stop stop-color="#498aff"/><stop offset="1" stop-color="#1d53ef"/></linearGradient></defs>
+ <path d="M34 30.3a15 15 0 0 1-11.7 6.2C13.1 36.5 7 30 7 21.9S13.8 7 22.3 7c4.1 0 8 1.6 10.7 4.3 3.1 3.1.9 7.2-2.7 6.3-2.1-.6-3.9-1-6.2-.3a9.7 9.7 0 0 0-6.3 12c1.3 4.6 5.4 7.1 9.6 6.3" stroke="url(#emptyTone)" stroke-width="7.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg></div>
       <h3>Select a conversation</h3>
-      <p>Or start something new with the “New chat” button.</p>
+      <button class="action" id="startChat">New chat</button>
     </div>
     <div id="chatPane" style="display:none;flex-direction:column;flex:1;min-height:0;">
       <div class="chat-header">
-        <button class="icon-btn back-btn" id="backBtn" aria-label="Back to chats"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg></button>
-        <div class="avatar" id="headerAvatar"></div>
-        <div class="chat-header-info">
-          <div class="chat-header-name" id="headerName">—</div>
-          <div class="chat-header-status" id="headerStatus" aria-live="polite">offline</div>
-        </div>
+        <button class="icon-btn back-btn" id="backBtn" aria-label="Back to chats"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><path d="m15 5-7 7 7 7"/></svg></button>
+        <button class="contact" id="showDetails" aria-label="Chat details" aria-haspopup="dialog">
+          <span class="avatar" id="headerAvatar"></span>
+          <span class="chat-header-info">
+            <span class="chat-header-name" id="headerName"></span>
+            <span class="chat-header-status" id="headerStatus" aria-live="polite"></span>
+          </span>
+        </button>
         <div class="chat-header-actions">
-          <button class="icon-btn" title="Record voice note" id="voiceBtn"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M9 6a3 3 0 1 1 6 0v5a3 3 0 1 1-6 0V6ZM5 10v1a7 7 0 0 0 14 0v-1m-7 8v4"/></svg></button><button class="icon-btn" id="findChat" title="Search in chat"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></button>
-          <button type="button" class="icon-btn" id="sendBell" aria-label="Send a bell sound" disabled><svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v1.5M5.5 10a6.5 6.5 0 0 1 13 0c0 3.2.6 4.4 1.9 6a1.25 1.25 0 0 1-1 2H4.6a1.25 1.25 0 0 1-1-2c1.3-1.6 1.9-2.8 1.9-6Z"/><path d="M9.9 21a2.65 2.65 0 0 0 4.2 0"/></svg></button>
+          <button class="icon-btn" id="findChat" aria-label="Search in chat" aria-expanded="false"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg></button>
+          <button type="button" class="icon-btn" id="sendBell" title="Send a bell sound" aria-label="Send a bell sound" disabled><svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v1.5M5.5 10a6.5 6.5 0 0 1 13 0c0 3.2.6 4.4 1.9 6a1.25 1.25 0 0 1-1 2H4.6a1.25 1.25 0 0 1-1-2c1.3-1.6 1.9-2.8 1.9-6Z"/><path d="M9.9 21a2.65 2.65 0 0 0 4.2 0"/></svg></button>
         </div>
       </div>
       <div class="inline-search" id="inlineSearch" hidden><input type="search" id="findText" placeholder="Search in this chat"></div><div class="messages" id="messages" role="log" aria-label="Messages"></div>
-      <div class="emoji-menu" id="emojiMenu" hidden></div><input type="file" id="filePicker" accept="image/jpeg,image/png,image/webp,image/gif,audio/webm,audio/ogg,audio/mp4,audio/wav,audio/mpeg,application/pdf,text/plain" hidden><div class="composer">
+      <input type="file" id="filePicker" accept="image/jpeg,image/png,image/webp,image/gif,audio/webm,audio/ogg,audio/mp4,audio/wav,audio/mpeg,application/pdf,text/plain" hidden>
+      <div class="composer">
+        <div id="plusMenu" hidden>
+          <button class="icon-btn" id="attachBtn" title="Attach file (900 KB max)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+          <span>Attach file</span></button>
+          <button class="icon-btn" id="emojiBtn" title="Emoji">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+          <span>Emoji</span></button>
+        </div>
+        <div class="emoji-menu" id="emojiMenu" hidden></div>
       <div class="typing-row" id="typingRow" style="display:none;">
         <span id="typingName"></span> is typing
         <div class="typing-dots"><span></span><span></span><span></span></div>
       </div>
 
         <div class="composer-box">
-          <div id="peek" aria-hidden="true">
-            <svg viewBox="0 0 102 72" fill="none">
-              <defs>
-                <radialGradient id="gold" cx=".42" cy=".23" r=".77">
-                  <stop stop-color="#fffbb7"/><stop offset=".45" stop-color="#ffdc4d"/><stop offset=".85" stop-color="#ffa51b"/><stop offset="1" stop-color="#f6840a"/>
-                </radialGradient>
-                <radialGradient id="blush"><stop stop-color="#ff5353"/><stop offset="1" stop-color="#ff5353" stop-opacity="0"/></radialGradient>
-                <linearGradient id="eyes" x2="0" y2="1"><stop stop-color="#643b29"/><stop offset="1" stop-color="#1b0c17"/></linearGradient>
-              </defs>
-              <g class="spark">
-                <path d="M11 18q0 8 7 9-7 1-7 9-1-8-8-9 7-1 8-9M89 38q1 7 8 8-7 1-8 8-1-7-7-8 6-1 7-8" fill="#ffd34a"/>
-                <path d="M75 14l4-7M81 19l7-4M68 10l1-6" stroke="#79c5ff" stroke-width="3" stroke-linecap="round"/>
-              </g>
-              <path d="M26 64a30 30 0 1 1 50 0Z" fill="url(#gold)"/>
-              <ellipse cx="33" cy="49" rx="10" ry="7" fill="url(#blush)"/><ellipse cx="69" cy="49" rx="10" ry="7" fill="url(#blush)"/>
-              <g class="peek-eyes">
-                <path d="M33 29q4-5 9-2m17 0q5-3 9 2" stroke="#8c4821" stroke-width="2.3" stroke-linecap="round"/>
-                <g fill="url(#eyes)"><ellipse cx="38" cy="39" rx="5.5" ry="6.6"/><ellipse cx="64" cy="39" rx="5.5" ry="6.6"/></g>
-                <g fill="#fff"><circle cx="36.4" cy="36.7" r="2"/><circle cx="62.4" cy="36.7" r="2"/></g>
-              </g>
-              <path d="M41 48q10 3 20 0c0 14-20 14-20 0" fill="#531d24"/><path d="M44 55q7-6 14 0-7 7-14 0" fill="#ff7380"/>
-              <g fill="url(#gold)"><rect x="20" y="56" width="20" height="14" rx="7"/><rect x="62" y="56" width="20" height="14" rx="7"/></g>
-              <path d="M27 66v3m6-3v3m36-3v3m6-3v3" stroke="#d48012" stroke-width="1.5" stroke-linecap="round"/>
-            </svg>
-          </div>
           <div id="replyPreview" hidden>
             <button id="replySource" class="quote" type="button" aria-label="Go to original message"></button>
             <button id="cancelReply" class="icon-btn" type="button" aria-label="Cancel reply">×</button>
           </div>
+          <div id="editPreview" hidden>
+            <span>Editing message</span><span class="edit-remaining"></span>
+            <button class="icon-btn" id="cancelEdit" aria-label="Cancel edit"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
+          </div>
           <div class="composer-inner">
-          <button class="icon-btn" id="emojiBtn" title="Emoji">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
-          </button>
-          <button class="icon-btn" id="attachBtn" title="Attach file (900 KB max)">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-          </button>
-          <textarea id="msgInput" aria-label="Message" maxlength="1000" rows="1" placeholder="Type a message…"></textarea>
-          <button class="send-btn" aria-label="Send message" id="sendBtn">
+            <button type="button" class="icon-btn" id="plusBtn" aria-label="Add attachment or emoji" aria-expanded="false"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><path d="M12 3v18M3 12h18"/></svg></button>
+            <textarea id="msgInput" aria-label="Message" maxlength="1000" rows="1" placeholder="Message"></textarea>
+            <button class="send-btn" aria-label="Record voice note" title="Record voice note" id="voiceBtn"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M9 6a3 3 0 1 1 6 0v5a3 3 0 1 1-6 0V6ZM5 10v1a7 7 0 0 0 14 0v-1m-7 8v4"/></svg></button>
+            <button class="send-btn" aria-label="Send message" id="sendBtn" hidden>
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
           </button>
+            <button class="send-btn" id="saveEdit" aria-label="Save edit" hidden><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><path d="m4 12 5 5L20 6"/></svg></button>
           </div>
         </div>
       </div>
     </div>
   </div>
-
-  <!-- RIGHT PANEL -->
-  <div id="rightPanel">
-    <div id="rpContent"></div>
-  </div>
 </div>
-
-<!-- New chat modal -->
-<div class="overlay" id="newChatOverlay">
-  <div class="modal">
-    <div class="modal-header">New chat <button class="icon-btn" id="closeNewChat">✕</button></div>
-    <div class="modal-body">
-      <input id="userSearchInput" aria-label="Search by username" placeholder="Search by username…" />
-      <div id="userSearchResults" style="margin-top:10px;"></div>
-    </div>
-  </div>
-</div>
+<dialog id="rightPanel" aria-label="Chat details">
+  <button id="closeDetails" class="icon-btn" aria-label="Close details"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><path d="M6 6l12 12M6 18 18 6"/></svg></button><div id="rpContent"></div>
+</dialog>
+<dialog id="messageActions" aria-label="Message actions">
+  <div class="sheet-head"><span id="messageWhen"></span><button id="closeActions" class="icon-btn" aria-label="Close message actions"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
+  <button id="actionReply"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><path d="M9 5l-6 6 6 6M3 11h10c5 0 8 3 8 9"/></svg>Reply</button>
+  <button id="actionCopy"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></svg>Copy</button>
+  <button id="actionEdit"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><path d="m15 5 4 4M3 21l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L4 16Z"/></svg>Edit</button>
+  <button id="actionUnsend"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><path d="m8 4-5 5 5 5M3 9h11a6 6 0 0 1 0 12H9"/></svg><span>Unsend</span></button>
+  <div id="actionTimer"></div>
+</dialog>
 
 <!-- Command palette -->
 <div class="overlay" id="cmdk">
@@ -414,6 +298,6 @@ input,textarea{font-family:inherit;}
 <div id="toasts" role="status"></div>
 
 <script src="/bell.js?v=1"></script>
-<script src="/chat.js?v=3"></script>
+<script src="/chat.js?v=4"></script>
 </body>
 </html>
