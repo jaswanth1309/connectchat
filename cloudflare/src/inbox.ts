@@ -14,6 +14,7 @@ type SocketState = {
 	topics: Record<string, string>;
 	viewing?: string;
 	viewUntil?: number;
+	visibleUntil?: number;
 	readyAt?: number;
 	resetAt: number;
 	frameCount: number;
@@ -121,33 +122,120 @@ export class Inbox extends DurableObject<Env> {
 	revoke(sid: number): void {
 		for (const ws of this.sockets()) {
 			if (state(ws).session?.sid === sid) {
+				this.depart(ws);
 				ws.close(1008, "Signed out");
 			}
 		}
 	}
+	// Online means at least one visible, authenticated tab. A live socket can
+	// still receive messages or bells while its tab is hidden.
+	online(): boolean {
+		return this.sockets().some((ws) => {
+			const a = state(ws);
+			return !!a.topics.messages && (a.visibleUntil === undefined || a.visibleUntil > Date.now());
+		});
+	}
 	isViewing(peer: string): boolean {
-		return this.sockets().some(
-			(ws) => state(ws).viewing === peer && (state(ws).viewUntil ?? 0) > Date.now(),
-		);
+		return this.sockets().some((ws) => {
+			const a = state(ws);
+			return a.viewing === peer && (a.viewUntil ?? 0) > Date.now();
+		});
 	}
-	async acceptView(from: string, requested: boolean): Promise<boolean> {
-		const here = this.isViewing(from);
-		if (here) {
-			this.publish("viewing", { sender: from, active: requested });
+	// Only a tab currently viewing this peer gets its status. No list of
+	// viewers is exposed to the user or stored in D1.
+	showPeer(sender: string, online: boolean, active: boolean): void {
+		for (const ws of this.sockets()) {
+			const a = state(ws);
+			if (a.viewing === sender && (a.viewUntil ?? 0) > Date.now()) {
+				packet(ws, "viewing", { sender, online, active: online && active });
+			}
 		}
-		return here && requested;
 	}
-	private async view(ws: WebSocket, a: SocketState, peer: unknown) {
-		const old = a.viewing;
-		a.viewing = username(peer) && peer !== a.name ? peer : undefined;
-		a.viewUntil = a.viewing ? Date.now() + 32_000 : 0;
+	// A heartbeat renews the subscription after hibernation, even if all
+	// in-memory subscriptions on this object have been evicted.
+	private watchers = new Map<string, number>();
+	private pruneWatchers() {
+		for (const [user, until] of this.watchers) {
+			if (until <= Date.now()) {
+				this.watchers.delete(user);
+			}
+		}
+	}
+	observe(from: string, requested: boolean, online: boolean) {
+		this.pruneWatchers();
+		if (requested) {
+			this.watchers.set(from, Date.now() + 18_000);
+		} else {
+			this.watchers.delete(from);
+		}
+		const active = this.isViewing(from);
+		if (active) {
+			this.showPeer(from, online, requested);
+		}
+		return { online: this.online(), active: requested && active };
+	}
+	private announce(me: string, online: boolean, except?: string, old?: string) {
+		this.pruneWatchers();
+		const updates = [];
+		for (const user of this.watchers.keys()) {
+			if (user !== except && user !== old) {
+				updates.push(inbox(user).showPeer(me, online, this.isViewing(user)));
+			}
+		}
+		if (updates.length) {
+			this.ctx.waitUntil(Promise.allSettled(updates));
+		}
+	}
+	private async view(ws: WebSocket, a: SocketState, peer: unknown, visible: unknown) {
+		const old = a.viewing,
+			was = this.online(),
+			first = a.visibleUntil === undefined;
+		const foreground = visible !== false;
+		const until = Date.now() + (visible === undefined ? 32_000 : 11_000);
+		// Old clients did not send heartbeats from the conversation list.
+		a.visibleUntil = visible === undefined ? undefined : foreground ? until : 0;
+		a.viewing = foreground && username(peer) && peer !== a.name ? peer : undefined;
+		a.viewUntil = a.viewing ? until : 0;
 		ws.serializeAttachment(a);
+		const online = this.online();
+		if (first || was !== online) {
+			this.announce(a.name, online, a.viewing, old);
+		}
 		if (old && old !== a.viewing && !this.isViewing(old)) {
-			await inbox(old).acceptView(a.name, false);
+			this.ctx.waitUntil(
+				inbox(old)
+					.observe(a.name, false, online)
+					.catch(() => undefined),
+			);
 		}
 		if (a.viewing) {
-			const here = await inbox(a.viewing).acceptView(a.name, true);
-			this.publish("viewing", { sender: a.viewing, active: here });
+			const sender = a.viewing;
+			const result = await inbox(sender).observe(a.name, true, online);
+			if (state(ws).viewing === sender) {
+				packet(ws, "viewing", { sender, ...result });
+			}
+		}
+	}
+	private depart(ws: WebSocket) {
+		const a = state(ws);
+		if (!a.session) {
+			return;
+		}
+		const old = a.viewing;
+		a.viewing = undefined;
+		a.viewUntil = 0;
+		a.visibleUntil = 0;
+		ws.serializeAttachment(a);
+		const online = this.online();
+		if (old && !this.isViewing(old)) {
+			this.ctx.waitUntil(
+				inbox(old)
+					.observe(a.name, false, online)
+					.catch(() => undefined),
+			);
+		}
+		if (!online) {
+			this.announce(a.name, false, undefined, old);
 		}
 	}
 	private async arm() {
@@ -237,17 +325,21 @@ export class Inbox extends DurableObject<Env> {
 			peer = d.receiver;
 		switch (command) {
 			case "inbox":
-				await deliver(this.env.DB, me);
+				this.ctx.waitUntil(deliver(this.env.DB, me));
 				break;
 			case "read-messages":
 				await read(this.env.DB, me, d);
 				break;
 			case "viewing":
-				await this.view(ws, a, peer);
+				await this.view(ws, a, peer, d.visible);
 				break;
 			case "typing":
 				if (username(peer) && peer !== me) {
-					await inbox(peer).publish("typing", { sender: me });
+					this.ctx.waitUntil(
+						inbox(peer)
+							.publish("typing", { sender: me })
+							.catch(() => undefined),
+					);
 				}
 				break;
 			case "bell-ready":
@@ -347,10 +439,7 @@ export class Inbox extends DurableObject<Env> {
 		}
 	}
 	async webSocketClose(ws: WebSocket) {
-		const a = state(ws);
-		if (a.viewing && !this.isViewing(a.viewing)) {
-			await inbox(a.viewing).acceptView(a.name, false);
-		}
+		this.depart(ws);
 		await this.arm();
 	}
 	async webSocketError(ws: WebSocket) {

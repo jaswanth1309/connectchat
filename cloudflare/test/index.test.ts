@@ -1,3 +1,4 @@
+import { expireMedia } from "../src/chat.ts";
 import { push } from "../src/bell.ts";
 import { base64url } from "jose";
 import { env, exports } from "cloudflare:workers";
@@ -534,5 +535,131 @@ it("publishes committed text to an online receiver, keeps the original after ret
 	} finally {
 		alice.close();
 		bob.close();
+	}
+});
+
+it("expires only seven-day attachments, including standalone objects, preserving text, replies and newer files", async () => {
+	const a = await signIn("Alpha"),
+		b = await signIn("Bravo");
+	async function attach(path: string, name: string, type: string) {
+		const form = new FormData();
+		form.set("file", new File(["demo"], name, { type }));
+		form.set("receiver", "Bravo");
+		const res = await api(path, "POST", form, a.token);
+		expect(res.status).toBe(200);
+		return res.json<{ id: number | string; content: string }>();
+	}
+	const old = await attach("/media/send", "expired.jpg", "image/jpeg");
+	const oldId = old.content.split(":")[1],
+		key = "media/" + oldId;
+	const extra = await attach("/media", "demo.pdf", "application/pdf");
+	const fresh = await attach("/media/send", "fresh.txt", "text/plain");
+	const freshId = fresh.content.split(":")[1];
+	const r = await api(
+		"/messages",
+		"POST",
+		{ receiver: "Alpha", content: "keep me", replyToId: old.id },
+		b.token,
+	);
+	expect(r.status).toBe(200);
+	await env.DB.prepare(
+		"UPDATE message SET timestamp='2020-10-01T00:00:00Z' WHERE content='keep me'",
+	).run();
+	const deadline = await env.DB.prepare("SELECT expires_at FROM media_deadline WHERE file_id=?")
+		.bind(oldId)
+		.first<number>("expires_at");
+	expect(Math.abs(Number(deadline) - Date.now() - 604_800_000)).toBeLessThan(30_000);
+	await env.DB.prepare("UPDATE media_deadline SET expires_at=? WHERE file_id IN (?,?)")
+		.bind(Date.now() - 1, oldId, extra.id)
+		.run();
+	expect((await api("/media/" + oldId, "GET", undefined, b.token)).status).toBe(404);
+	expect(await env.MEDIA.head(key)).not.toBeNull();
+	const bob = await subscribe("Bravo", b.token);
+	try {
+		const event = waitMessage(bob, '"expired":true');
+		await expireMedia(env);
+		expect(await event).toContain('"id":' + old.id);
+		await expireMedia(env);
+		expect(await env.MEDIA.head(key)).toBeNull();
+		expect(await env.MEDIA.head("media/" + extra.id)).toBeNull();
+		expect((await api("/media/" + freshId, "GET", undefined, b.token)).status).toBe(200);
+		const hist = await (
+			await api("/messages/history?receiver=Alpha", "GET", undefined, b.token)
+		).json<Array<Msg>>();
+		expect(hist.length).toBe(3);
+		expect(hist.find((m) => m.id === old.id)?.content).toBe("Attachment expired");
+		expect(hist.find((m) => m.content === "keep me")?.replyToId).toBe(old.id);
+		expect(
+			await env.DB.prepare(
+				"SELECT (SELECT count(*) FROM media_gc) queued,(SELECT count(*) FROM media_deadline) deadlines,(SELECT count(*) FROM chat_attachment) files",
+			).first(),
+		).toMatchObject({ queued: 0, deadlines: 1, files: 1 });
+	} finally {
+		bob.close();
+	}
+});
+it("retries a failed R2 expiry without exposing the object", async () => {
+	const a = await signIn("Alpha");
+	await signIn("Bravo");
+	const form = new FormData();
+	form.set("file", new File(["x"], "note.txt", { type: "text/plain" }));
+	form.set("receiver", "Bravo");
+	const saved = await (await api("/media/send", "POST", form, a.token)).json<Msg>();
+	const fileId = saved.content.split(":")[1];
+	await env.DB.prepare("UPDATE media_deadline SET expires_at=0").run();
+	const fail = vi.spyOn(env.MEDIA, "delete").mockRejectedValueOnce(new Error("unavailable"));
+	try {
+		await expect(expireMedia(env)).rejects.toThrow("unavailable");
+	} finally {
+		fail.mockRestore();
+	}
+	expect((await api("/media/" + fileId, "GET", undefined, a.token)).status).toBe(404);
+	expect(await env.DB.prepare("SELECT count(*) n FROM media_gc").first("n")).toBe(1);
+	await expireMedia(env);
+	expect(await env.MEDIA.head("media/" + fileId)).toBeNull();
+});
+it("pushes online, mutual viewing, leaving the chat, hidden, returning and closing to the open chat", async () => {
+	const a = await signIn("Alpha"),
+		b = await signIn("Bravo");
+	const alice = await subscribe("Alpha", a.token);
+	const next = async (change: () => void, online: boolean, active: boolean) => {
+		const status = waitMessage(alice, '"online":' + online + ',"active":' + active);
+		change();
+		expect(await status).toContain('"sender":"Bravo"');
+	};
+	try {
+		await next(() => emit(alice, "viewing", { receiver: "Bravo", visible: true }), false, false);
+		const bob = await subscribe("Bravo", b.token);
+		try {
+			await next(() => emit(bob, "viewing", { receiver: null, visible: true }), true, false);
+			await next(() => emit(bob, "viewing", { receiver: "Alpha", visible: true }), true, true);
+			await next(() => emit(bob, "viewing", { receiver: null, visible: true }), true, false);
+			await next(() => emit(bob, "viewing", { receiver: null, visible: false }), false, false);
+			expect(await exports.Inbox.getByName("Bravo").online()).toBe(false);
+			await next(() => emit(bob, "viewing", { receiver: "Alpha", visible: true }), true, true);
+			await next(() => bob.close(), false, false);
+		} finally {
+			bob.close();
+		}
+	} finally {
+		alice.close();
+	}
+});
+it("keeps a user online when a second tab is still visible", async () => {
+	const a = await signIn("Alpha");
+	const a1 = await subscribe("Alpha", a.token),
+		a2 = await subscribe("Alpha", a.token);
+	try {
+		const inbox = exports.Inbox.getByName("Alpha");
+		emit(a1, "viewing", { receiver: "Bravo", visible: true });
+		await expect.poll(() => inbox.isViewing("Bravo")).toBe(true);
+		emit(a1, "viewing", { receiver: null, visible: false });
+		await expect.poll(() => inbox.isViewing("Bravo")).toBe(false);
+		expect(await inbox.online()).toBe(true);
+		a2.close();
+		await expect.poll(() => inbox.online()).toBe(false);
+	} finally {
+		a1.close();
+		a2.close();
 	}
 });

@@ -67,3 +67,40 @@ test('privacy choice is loaded from backend and saved only on submit',async()=>{
   assert.equal(h.by('privacyDialog').open,false);
   assert.equal(h.toasts[0],'Last seen hidden');
 });
+
+function socketFixture(api){
+  const h=fixture(api);
+  Object.assign(h.ctx,{setTimeout:()=>1,clearTimeout(){},CSS:{escape:user=>user}});
+  h.ctx.chatListEl.querySelector=()=>null;
+  vm.runInContext(source.slice(source.indexOf('let peekExpiry;'),source.indexOf('function changeView(')),h.ctx);
+  return h;
+}
+test('push repaints the open chat without a poll and stale snapshots cannot override it',async()=>{
+  let finish;
+  const h=socketFixture(()=>new Promise(resolve=>{finish=resolve}));
+  const pending=h.ctx.pollPresence();
+  h.ctx.livePresence({sender:'Peer',online:true,active:false});
+  assert.equal(h.by('headerStatus').textContent,'Online');
+  h.ctx.livePresence({sender:'Peer',online:true,active:true});
+  assert.equal(h.by('headerStatus').textContent,'In this chat');
+  finish({ok:true,json:async()=>({onlineUsers:[],peer:{username:'Peer',online:false,lastSeen:null}})});
+  await pending;
+  assert.equal(h.by('headerStatus').textContent,'In this chat');
+  h.ctx.livePresence({sender:'Peer',online:true,active:false});
+  assert.equal(h.by('headerStatus').textContent,'Online');
+  assert.equal(h.calls.length,1);
+  h.ctx.livePresence({sender:'Peer',online:false,active:false,lastSeen:new Date().toISOString()});
+  assert.equal(h.by('headerStatus').textContent,'Offline');
+  assert.equal(h.state.peerPresence.lastSeen,null);
+  assert.equal(h.calls.length,2);
+  finish({ok:true,json:async()=>({onlineUsers:[],peer:{username:'Peer',online:false,lastSeen:null}})});
+});
+test('another chat and hidden tabs cannot claim mutual viewing',()=>{
+  const h=socketFixture();
+  h.ctx.livePresence({sender:'Other',online:true,active:true});
+  assert.equal(h.state.inChat,false);
+  h.document.hidden=true;
+  h.ctx.livePresence({sender:'Peer',online:true,active:true});
+  assert.equal(h.state.inChat,false);
+  assert.equal(h.state.peerPresence,null);
+});

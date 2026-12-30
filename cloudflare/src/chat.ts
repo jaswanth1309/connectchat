@@ -403,8 +403,11 @@ export async function download(env: Env, me: string, fileId: string) {
 	check(uuid(fileId), 404);
 	const row = await first<{ object_key: string; media_type: string }>(
 		env.DB,
-		"SELECT object_key,media_type FROM chat_attachment WHERE id=? AND (sender=? OR receiver=?)",
+		`SELECT a.object_key,a.media_type FROM chat_attachment a
+     JOIN media_deadline d ON d.file_id=a.id
+     WHERE a.id=? AND d.expires_at>? AND (a.sender=? OR a.receiver=?)`,
 		fileId,
+		Date.now(),
 		me,
 		me,
 	);
@@ -420,6 +423,45 @@ export async function download(env: Env, me: string, fileId: string) {
 		},
 	});
 }
+// Attachments have their own expiry index. Keep message ids, replies, text,
+// read state and conversation ordering intact. Both statements see one batch.
+export async function expireMedia(env: Env) {
+	const db = env.DB,
+		cutoff = Date.now();
+	const due = "SELECT file_id FROM media_deadline WHERE expires_at<=? ORDER BY expires_at LIMIT 12";
+	const [changed] = await db.batch<{ id: number; sender: string; receiver: string }>([
+		stmt(
+			db,
+			`UPDATE message SET content='Attachment expired',attachment_id=NULL
+     WHERE attachment_id IN (${due}) AND substr(content,1,48)='attachment:'||attachment_id||':'
+     RETURNING id,sender,receiver`,
+			cutoff,
+		),
+		stmt(
+			db,
+			`DELETE FROM chat_attachment WHERE id IN (${due})
+     AND NOT EXISTS(SELECT 1 FROM message m WHERE m.attachment_id=chat_attachment.id)`,
+			cutoff,
+		),
+	]);
+	// unlinked_file adds the private object key to media_gc transactionally.
+	// If R2 fails, the next scheduled run drains the same queue.
+	await Promise.all([
+		cleanup(env),
+		...changed.results.map(({ id, sender, receiver }) =>
+			notify(sender, receiver, "message-changes", {
+				id,
+				sender,
+				receiver,
+				content: "Attachment expired",
+				editedAt: null,
+				removed: false,
+				expired: true,
+			}),
+		),
+	]);
+}
+
 export async function cleanup(env: Env) {
 	if (!env.MEDIA) {
 		return;
@@ -433,9 +475,12 @@ export async function cleanup(env: Env) {
 		return;
 	}
 	await env.MEDIA.delete(rows.results.map((x) => x.object_key));
-	await env.DB.batch(
-		rows.results.map((x) => stmt(env.DB, "DELETE FROM media_gc WHERE object_key=?", x.object_key)),
-	);
+	const keys = rows.results.map((row) => row.object_key);
+	await stmt(
+		env.DB,
+		`DELETE FROM media_gc WHERE object_key IN (${keys.map(() => "?").join(",")})`,
+		...keys,
+	).run();
 }
 
 // Keep the R2 upload handle private. Every request rechecks the signed-in sender.

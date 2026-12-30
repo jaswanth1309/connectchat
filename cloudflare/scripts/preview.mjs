@@ -58,7 +58,12 @@ for (const asset of assets) {
 		if (next === html) {
 			throw new Error("Check frontend script version.");
 		}
-		writeFileSync(join(target, asset), next);
+		const script = next.match(/\/chat\.js\?v=cf-[a-f0-9]{12}/)?.[0];
+		if (!script) {
+			throw new Error("Missing release script");
+		}
+		const hints = `<link rel="preconnect" href="${backend}" crossorigin>\n<link rel="preload" href="${script}" as="script">`;
+		writeFileSync(join(target, asset), next.replace("<head>", "<head>\n" + hints));
 	} else {
 		copyFileSync(join(src, asset), join(target, asset));
 	}

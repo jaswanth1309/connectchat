@@ -36,6 +36,14 @@ Open [the local chat](http://127.0.0.1:4173/chat). The launcher builds a separat
 
 Set `CHAT_D1_ID` only for the verified preview database. Use an exact dedicated HTTPS origin for `CHAT_FRONTEND_ORIGIN`. The Worker expects secrets named `JWT_SECRET`, `BELL_VAPID_PUBLIC` and `BELL_VAPID_PRIVATE`. Do not reuse preview keys for production. To build a separate frontend preview, set `CHAT_API_ORIGIN` to the dedicated preview Worker origin and run `npm run preview:build`. The generated directory is `.preview/`. A private deployment with no route is deliberately unreachable from a browser.
 
+## Live presence and attachment retention
+
+The web client sends a visibility update when the active conversation or foreground state changes. A four-second heartbeat restores subscriptions after hibernation. Only sockets currently viewing that peer receive status updates. A visible second tab keeps the account online. The HTTP fallback still checks last-seen privacy.
+
+Apply `migrations/0005_media_retention.sql` before deploying the Worker. Configure the scheduled handler for `*/5 * * * *` on the same Worker. It operates only on Connect Chat attachment records and their private objects. Each new attachment expires after 168 hours. Existing linked files use the original send time. Standalone files without a historical timestamp get seven days from migration. Downloads check expiry even between sweeps.
+
+Each run replaces up to twelve expired attachment references with “Attachment expired” and keeps text, message ids, receipts and replies. The existing deletion queue retries failed object removals on later runs. A backlog may take multiple runs. This process cannot erase copies already downloaded to devices.
+
 ## Data rehearsal
 
 Use `migration/read-chat.sql` only for a controlled, authorized export. It requires a verified PostgreSQL schema, a read-only role and confirmation that every row in the six listed relations belongs to Connect Chat. Stop if any table serves more than one application. The exporter runs a repeatable read with explicit columns. Its output contains sensitive records. Avoid terminal output, logs, public storage, repository artifacts and insecure temporary files.

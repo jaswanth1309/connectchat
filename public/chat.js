@@ -409,13 +409,13 @@ function enterApp(){
   const app = document.getElementById('app');
   app.classList.add('shown');
   renderMyName();
+  connectWS();
   loadProfile();
   fitScreen();
   screenHistory.start(state.me);
   loadConversations();
   restoreBells();
   restoreBackgroundBell();
-  connectWS();
   pollPresence();
   setInterval(pollPresence, 8000);
 }
@@ -497,7 +497,7 @@ async function openChat(username, fromHistory=false){
   if(!by('searchHead').hidden||!by('mePage').hidden)showPage('chats',true);
   if(state.activeChat===username && displayedUser===username){syncChats();return}
   if(state.activeChat!==username){
-    if(state.activeChat)changeView(null);
+    if(state.activeChat)setHere(false);
     cancelDrag();dismissActions();finishEdit();hideExtras();chooseReply(null,false);
     by('findChat').setAttribute('aria-expanded','false');
     msgInput.value='';msgInput.style.height='auto';by('findText').value='';
@@ -505,6 +505,7 @@ async function openChat(username, fromHistory=false){
     displayedUser=null;rows.clear();
   }
   state.activeChat=username;
+  changeView(username);
   document.getElementById('emptyState').style.display='none';
   document.getElementById('chatPane').style.display='flex';
   document.getElementById('app').classList.add('mobile-chat-open');
@@ -517,7 +518,7 @@ async function openChat(username, fromHistory=false){
   renderRightPanel(username);
   if(state.messages[username]?.length)renderMessages({goToEnd:true});
   else{thread.innerHTML=skeletonMessages();paintOutbox(true)}
-  changeView(username);pollPresence();
+  pollPresence();
   const version=revision;
   try{
     const res = await api('/messages/history?receiver='+encodeURIComponent(username));
@@ -525,6 +526,7 @@ async function openChat(username, fromHistory=false){
     const msgs = await res.json();
     if(state.activeChat!==username)return;
     if(version!==revision){syncChats();return}
+    if(displayedUser===username&&threadMatches(username,msgs))return;
     mergeHistory(username,msgs);
     refreshTranscript(username);
   }catch(e){
@@ -708,12 +710,14 @@ function applyChange(change){
   const m=history.find(item=>item.id===id);
   if(removedIds.has(id)||(!removed&&m?.editedAt&&m.editedAt>=editedAt))return;
   revision++;
-  if(removed){
+  if(removed||change.expired){
     const mediaId=mediaPattern.exec(m?.content||'')?.[1];
     if(mediaId&&by('mediaBox').dataset.mediaId===mediaId){
       delete by('mediaBox').dataset.mediaId;
       by('mediaBox').close();
     }
+  }
+  if(removed){
     removedIds.add(id);
     state.messages[user]=history.filter(item=>item.id!==id);
   }else if(m){
@@ -745,6 +749,14 @@ function mergeHistory(user,messages){
   });
   reconcileReferences(user);
 }
+function threadMatches(user,messages){
+  const current=state.messages[user];
+  return current?.length===messages.length&&current.every((m,i)=>{
+    const fresh=messages[i];
+    return fresh.id===m.id&&fresh.content===m.content&&fresh.status===m.status&&fresh.editedAt===m.editedAt
+      &&fresh.replyToId===m.replyToId&&fresh.timestamp===m.timestamp;
+  });
+}
 async function syncChats(){
   if(!state.me||document.hidden)return;
   if(syncing){resync=true;return}
@@ -758,7 +770,7 @@ async function syncChats(){
     if(version!==revision){resync=true;return}
     if(chats){state.conversations=chats;rememberConversationNames(chats);renderChatList()}
     if(!user||!messages)return;
-    if(user===state.activeChat&&JSON.stringify(state.messages[user])!==JSON.stringify(messages)){
+    if(user===state.activeChat&&!threadMatches(user,messages)){
       mergeHistory(user,messages);refreshTranscript(user);
     }
   }catch{}finally{
@@ -1351,17 +1363,41 @@ async function sendRead(user,throughId){
 let peekExpiry;
 function setHere(here){
   clearTimeout(peekExpiry);
-  if(here)peekExpiry=setTimeout(()=>setHere(false),35000);
+  if(here)peekExpiry=setTimeout(()=>setHere(false),11000);
   if(here===state.inChat)return;
   if(here)state.onlineUsers.add(state.activeChat);
   state.inChat=here;updateHeaderStatus();
 }
-function changeView(user){
-  if(!user || document.hidden)setHere(false);
-  transmit('viewing',{receiver:document.hidden?null:user});
+function livePresence(msg){
+  const peer=state.activeChat;
+  if(!peer||msg.sender!==peer||document.hidden)return;
+  if(typeof msg.online!=='boolean'){setHere(!!msg.active);return}
+  const online=msg.online, prior=state.peerPresence?.username===peer?state.peerPresence:null;
+  const changed=prior?.online!==online;
+  if(changed)presenceGeneration++;
+  state.peerPresence={username:peer,online,receivedAt:Date.now(),
+    lastSeen:online||changed?null:prior?.lastSeen};
+  if(online)state.onlineUsers.add(peer);else state.onlineUsers.delete(peer);
+  setHere(online&&!!msg.active);
+  if(!changed)return;
+  updateHeaderStatus();
+  const panel=by('rpContent').querySelector('.status');
+  if(panel){panel.textContent=presenceLabel(peer);panel.style.color=online?'var(--success)':'var(--text-2)'}
+  const avatar=chatListEl.querySelector('[data-user="'+CSS.escape(peer)+'"] [data-avatar]');
+  if(avatar){
+    const dot=avatar.querySelector('.online-dot');
+    if(!online)dot?.remove();
+    else if(!dot){const badge=document.createElement('div');badge.className='online-dot';avatar.append(badge)}
+  }
+  // The last-seen timestamp is available only through the privacy-checked API.
+  if(!online)pollPresence();
 }
-setInterval(()=>{if(!document.hidden&&state.activeChat)changeView(state.activeChat)},12000);
-window.addEventListener('pagehide',()=>changeView(null));
+function changeView(user,visible=!document.hidden){
+  if(!user||!visible)setHere(false);
+  transmit('viewing',{receiver:visible?user:null,visible});
+}
+setInterval(()=>{if(state.me&&state.wsConnected&&!document.hidden)changeView(state.activeChat)},4000);
+window.addEventListener('pagehide',()=>changeView(null,false));
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
 // An incoming receipt can beat the HTTP response and even the sender echo.
 const receiptCache=new Map();
@@ -1418,9 +1454,9 @@ function connectWS(){
         by('connBanner').classList.remove('shown');
         one('.who .status').textContent='Online';
         bellButton.disabled=false;
-        if(bellPlayer.ready())transmit('bell-ready',{enabled:true});
-        transmit('inbox',{});
         changeView(state.activeChat);
+        transmit('inbox',{});
+        if(bellPlayer.ready())transmit('bell-ready',{enabled:true});
         if(tries||state.activeChat)syncChats();
         tries=0;pollPresence(true);
       }else if(packet.startsWith('MESSAGE')){
@@ -1437,7 +1473,7 @@ function connectWS(){
         }else if(head.includes('subscription:sub-1')){
           applyReceipt(msg);
         }else if(head.includes('subscription:sub-3')){
-          if(msg.sender===state.activeChat&&!document.hidden)setHere(!!msg.active);
+          livePresence(msg);
         }else messageArrived(msg);
       }else if(packet.startsWith('ERROR')){authRejected=true;ws.close();}
     }
@@ -1697,7 +1733,9 @@ document.addEventListener('click',async e=>{
   const viewer=by('mediaBox');
   viewer.dataset.mediaId=button.dataset.media;
   try{
-    const result=await api('/media/'+button.dataset.media);if(!result.ok)throw Error();
+    const result=await api('/media/'+button.dataset.media);
+    if(result.status===404){syncChats();return toast('This attachment expired or was removed.')}
+    if(!result.ok)throw Error();
     const blob=await result.blob();
     if(viewer.dataset.mediaId!==button.dataset.media||!button.isConnected)return;
     const url=URL.createObjectURL(blob);urls.add(url);
@@ -1781,7 +1819,7 @@ userSearch.addEventListener('input',()=>{
   box.replaceChildren();
   if(!kw)return;
   box.innerHTML=skeletonRows(2);
-  searchDebounce=setTimeout(()=>doUserSearch(kw),250);
+  searchDebounce=setTimeout(()=>doUserSearch(kw),150);
 });
 async function doUserSearch(kw){
   const box=by('userSearchResults');

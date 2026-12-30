@@ -6,6 +6,7 @@ import {
 	cleanup,
 	conversations,
 	download,
+	expireMedia,
 	history,
 	media,
 	read,
@@ -61,20 +62,15 @@ async function presence(db: D1Database, me: string, peer: unknown) {
 			),
 		);
 	}
-	const [, active, details] = await db.batch<{
-		username: string;
-		last_seen: string | null;
-		allowed: number;
-	}>(batch);
+	const [[, active, details], connected] = await Promise.all([
+		db.batch<{ username: string; last_seen: string | null; allowed: number }>(batch),
+		username(peer) && peer !== me ? exports.Inbox.getByName(peer).online() : false,
+	]);
 	const onlineUsers = active.results.map((item) => item.username);
 	if (!username(peer) || peer === me) {
 		return { onlineUsers, peer: null };
 	}
 	const row = details.results[0];
-	const connected =
-		!!row &&
-		(!row.last_seen || Date.parse(row.last_seen) > Date.now() - 30_000) &&
-		(await exports.Inbox.getByName(peer).connected());
 	return {
 		onlineUsers,
 		peer: {
@@ -225,6 +221,9 @@ async function route(req: Request, e: Env, ctx: ExecutionContext): Promise<Respo
 	throw new Failure(404, "Not found");
 }
 export default {
+	async scheduled(_event: ScheduledController, e: Env): Promise<void> {
+		await expireMedia(e);
+	},
 	async fetch(req: Request, e: Env, ctx: ExecutionContext): Promise<Response> {
 		const r = await route(req, e, ctx).catch(errResponse);
 		if (r.status === 101) {

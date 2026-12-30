@@ -59,6 +59,7 @@ export type Data = {
 	p256dh?: unknown;
 	id?: unknown;
 	enabled?: unknown;
+	visible?: unknown;
 };
 export type Session = { user: string; sid: number; until: number };
 export function record(v: unknown): v is Data {
