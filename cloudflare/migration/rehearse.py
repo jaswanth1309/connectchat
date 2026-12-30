@@ -60,7 +60,7 @@ def normalize(table, row, stats):
     elif table == "chat_attachment":
         require(re.fullmatch(UUID, row["id"]), "Invalid attachment ID")
         payload = base64.b64decode(row.pop("payload_base64").replace("\n", ""), validate=True)
-        require(0 < len(payload) == row["byte_length"] <= 900000, "Invalid file length")
+        require(0 < len(payload) == row["byte_length"], "Invalid file length")
         require(hashlib.sha256(payload).hexdigest() == row["sha256"], "Damaged media")
         row["object_key"] = "media/" + row["id"]
         stats["media_bytes"] += len(payload)

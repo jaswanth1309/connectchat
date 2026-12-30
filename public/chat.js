@@ -1485,21 +1485,83 @@ for(const emoji of ['😀','😊','😂','😍','😎','🤔','👍','🙌','�
 }
 by('attachBtn').onclick=()=>{hideExtras();if(!editing)by('filePicker').click()};
 by('filePicker').onchange=e=>{const file=e.target.files[0];if(file)upload(file,state.activeChat);e.target.value=''};
+let uploading=false;
+async function uploadParts(file,receiver,replyToId,owner) {
+  const status=by('uploadStatus'), label=by('uploadLabel'), stop=by('stopUpload');
+  const controller=new AbortController();
+  const signal=controller.signal;
+  let path,finished=false;
+  const current=()=>state.me===owner&&!signal.aborted;
+  const fail=async r=>{
+    const detail=await r.json().catch(()=>null);
+    if(r.status===413)throw Error('Cloudflare could not accept this upload part.');
+    if(r.status===429)throw Error('You can store 20 attachments. Unsend a file to free a slot.');
+    if(r.status===415)throw Error('Choose a supported image, audio, PDF or text file.');
+    throw Error(detail?.message||'Could not upload this file.');
+  };
+  async function request(url,options,retries=0) {
+    for(let i=0;;i++){
+      if(!current())throw Error('Upload cancelled.');
+      let result;
+      try{result=await api(url,{...options,signal})}
+      catch(error){if(!current()||i>=retries)throw error}
+      if(result?.ok)return result;
+      if(result&&(i>=retries||![408,500,502,503,504].includes(result.status)))return fail(result);
+      label.textContent='Reconnecting…';
+      await new Promise(resolve=>setTimeout(resolve,600*(2**i)));
+    }
+  }
+  status.hidden=false;
+  stop.disabled=false;
+  stop.onclick=()=>controller.abort();
+  label.textContent='Preparing upload…';
+  try {
+    const init=await request('/media/uploads',{method:'POST',body:JSON.stringify({
+      filename:file.name,mediaType:file.type.split(';')[0].toLowerCase(),receiver,size:file.size,replyToId
+    })});
+    const {id,partSize}=await init.json();
+    if(!/^[a-f0-9-]{36}$/.test(id)||!Number.isSafeInteger(partSize)||partSize<=0)throw Error('Invalid upload settings.');
+    path='/media/uploads/'+id;
+    for(let offset=0,part=1;offset<file.size;offset+=partSize,part++){
+      label.textContent='Uploading '+Math.floor(100*offset/file.size)+'%';
+      await request(path+'/'+part,{
+        method:'PUT',headers:{'Content-Type':'application/octet-stream'},
+        body:file.slice(offset,Math.min(file.size,offset+partSize))
+      },2);
+    }
+    stop.disabled=true;
+    label.textContent='Finishing upload…';
+    const result=await request(path+'/complete',{method:'POST',body:'{}'},2);
+    finished=true;
+    return await result.json();
+  } finally {
+    stop.onclick=null;status.hidden=true;
+    if(path&&!finished&&state.me===owner)api(path,{method:'DELETE'}).catch(()=>{});
+  }
+}
 async function upload(file,receiver){
-  if(!receiver)return;
-  if(file.size>900000||!file.size)return toast('Choose a nonempty file up to 900 KB.','error');
-  const reply=state.reply;
-  const form=new FormData();form.append('receiver',receiver);form.append('file',file);
+  if(!receiver||uploading)return;
+  if(!file.size)return toast('Choose a nonempty file.','error');
+  const reply=state.reply, owner=state.me;
+  uploading=true;
   by('attachBtn').disabled=true;
   try{
-    if(reply?.id)form.append('replyToId',String(reply.id));
-    const result=await api('/media/send',{method:'POST',body:form});
-    if(!result.ok)throw Error(result.status===429?'Upload limit reached.':'Could not send this attachment. Use a supported image, audio, PDF or text file.');
-    const saved=await result.json();
+    let saved;
+    // Small form posts avoid round trips. Larger files stream in R2 parts.
+    if(file.size>4*1024*1024){
+      saved=await uploadParts(file,receiver,reply?.id??null,owner);
+    }else{
+      const form=new FormData();form.append('receiver',receiver);form.append('file',file);
+      if(reply?.id)form.append('replyToId',String(reply.id));
+      const result=await api('/media/send',{method:'POST',body:form});
+      if(!result.ok)throw Error(result.status===429?'20-file limit reached.':'Could not send this attachment. Use a supported image, audio, PDF or text file.');
+      saved=await result.json();
+    }
+    if(state.me!==owner)return;
     if(!saved?.id)throw Error('Attachment send not confirmed. Check the chat before retrying.');
     messageArrived(saved);
     if(reply===state.reply&&receiver===state.activeChat)chooseReply(null,false);
-  }catch(e){toast(e.message,'error')}finally{by('attachBtn').disabled=false}
+  }catch(e){toast(e.name==='AbortError'?'Upload cancelled.':e.message,'error')}finally{uploading=false;by('attachBtn').disabled=false}
 }
 const urls=new Set();
 by('mediaBox').onclose=()=>{by('viewer').replaceChildren();for(const url of urls)URL.revokeObjectURL(url);urls.clear()};

@@ -301,7 +301,7 @@ it("exchanges a legacy session once and refuses a replay", async () => {
 	expect((await upgrade()).status).toBe(401);
 	expect((await api("/users/me", "GET", undefined, a.token)).status).toBe(401);
 });
-it("limits private media to 900000 bytes and 20 stored files per sender", async () => {
+it("accepts files larger than 900 KB and limits the count to 20 per sender", async () => {
 	const a = await signIn("Alpha");
 	await signIn("Bravo");
 	function put(size: number) {
@@ -310,8 +310,7 @@ it("limits private media to 900000 bytes and 20 stored files per sender", async 
 		data.append("receiver", "Bravo");
 		return api("/media/send", "POST", data, a.token);
 	}
-	expect((await put(900_001)).status).toBe(400);
-	expect((await put(900_000)).status).toBe(200);
+	expect((await put(1_250_000)).status).toBe(200);
 	for (let i = 1; i < 20; i++) {
 		expect((await put(5)).status).toBe(200);
 	}
@@ -406,3 +405,84 @@ for (const [platform, url] of [
 		},
 	);
 }
+
+const part = (path: string, n: number, token: string, bytes: Uint8Array) =>
+	exports.default.fetch("https://chat.example" + path + "/" + n, {
+		method: "PUT",
+		headers: {
+			Origin: origin,
+			Authorization: "Bearer " + token,
+			"Content-Length": String(bytes.length),
+			"Content-Type": "application/octet-stream",
+		},
+		body: bytes,
+	});
+const start = async (token: string, size: number, replyToId: number | null = null) => {
+	const response = await api(
+		"/media/uploads",
+		"POST",
+		{ receiver: "Bravo", filename: "big.bin.txt", mediaType: "text/plain", size, replyToId },
+		token,
+	);
+	expect(response.status).toBe(200);
+	const { id, partSize } = await response.json<{ id: string; partSize: number }>();
+	return { path: "/media/uploads/" + id, url: "/media/" + id, partSize };
+};
+it("streams an attachment across the Worker request boundary, protects it and retries safely", async () => {
+	const a = (await signIn("Alpha")).token,
+		b = (await signIn("Bravo")).token,
+		c = (await signIn("Charlie")).token;
+	const original = await (
+		await api("/messages", "POST", { receiver: "Bravo", content: "first" }, a)
+	).json<Msg>();
+	const size = 101 * 1024 * 1024 + 123;
+	const { path, url, partSize } = await start(a, size, original.id);
+	expect((await api(path + "/complete", "POST", {}, a)).status).toBe(409);
+	expect((await api(url, "GET", undefined, b)).status).toBe(404);
+	expect((await part(path, 1, b, new Uint8Array(5))).status).toBe(404);
+	expect((await part(path, 1, a, new Uint8Array(5))).status).toBe(400);
+	const digest = new crypto.DigestStream("SHA-256"),
+		writer = digest.getWriter();
+	for (let offset = 0, n = 1; offset < size; offset += partSize, n++) {
+		const piece = new Uint8Array(Math.min(size - offset, partSize)).fill(n);
+		await writer.write(piece);
+		expect((await part(path, n, a, piece)).status).toBe(204);
+		if (n === 1) {
+			expect((await part(path, n, a, piece)).status).toBe(204);
+		}
+	}
+	await writer.close();
+	expect((await api(path + "/complete", "POST", {}, c)).status).toBe(404);
+	const finish = await api(path + "/complete", "POST", {}, a);
+	expect(finish.status).toBe(200);
+	const saved = await finish.json<Msg>();
+	expect(saved.replyToId).toBe(original.id);
+	expect((await (await api(path + "/complete", "POST", {}, a)).json<Msg>()).id).toBe(saved.id);
+	expect((await api(url, "GET", undefined, c)).status).toBe(404);
+	const file = await api(url, "GET", undefined, b);
+	expect(file.status).toBe(200);
+	const actual = new crypto.DigestStream("SHA-256");
+	await file.body?.pipeTo(actual);
+	expect(new Uint8Array(await actual.digest)).toEqual(new Uint8Array(await digest.digest));
+	expect(await env.DB.prepare("SELECT count(*) AS n FROM media_upload_part").first("n")).toBe(0);
+	expect(await env.DB.prepare("SELECT byte_length AS n FROM chat_attachment").first("n")).toBe(
+		size,
+	);
+	expect((await api("/messages/" + saved.id, "DELETE", undefined, a)).status).toBe(200);
+	expect((await env.MEDIA.list()).objects).toHaveLength(0);
+}, 45_000);
+it("supports a single final part, rejects the wrong sender and cancels without publishing", async () => {
+	const a = (await signIn("Alpha")).token,
+		b = (await signIn("Bravo")).token;
+	const size = 5 * 1024 * 1024;
+	const { path, url } = await start(a, size);
+	expect((await part(path, 1, a, new Uint8Array(size))).status).toBe(204);
+	expect((await api(path, "DELETE", undefined, b)).status).toBe(404);
+	expect((await api(path, "DELETE", undefined, a)).status).toBe(204);
+	expect((await api(path + "/complete", "POST", {}, a)).status).toBe(404);
+	expect((await api(url, "GET", undefined, b)).status).toBe(404);
+	const next = await start(a, size);
+	expect((await part(next.path, 1, a, new Uint8Array(size))).status).toBe(204);
+	expect((await api(next.path + "/complete", "POST", {}, a)).status).toBe(200);
+	expect(await env.DB.prepare("SELECT count(*) n FROM message").first("n")).toBe(1);
+});

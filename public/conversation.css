@@ -299,3 +299,7 @@ dialog::backdrop{background:#01051199}
 #showLastSeen{display:block;width:100%;padding:12px 8px;border:1px solid var(--line);background:var(--raised);color:var(--text);border-radius:10px;font:inherit;margin:0 0 12px}
 #savePrivacy{background:var(--brand);color:white}
 #privacyError{color:var(--danger);margin:10px 0 0}
+
+#uploadStatus:not([hidden]){display:flex;align-items:center;justify-content:space-between;padding:4px 8px;font-size:13px}
+#stopUpload{color:inherit;border:0;background:transparent;font:inherit;text-decoration:underline;cursor:pointer;padding:6px}
+#stopUpload:disabled{visibility:hidden}

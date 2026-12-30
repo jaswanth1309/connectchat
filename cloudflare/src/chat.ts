@@ -1,5 +1,18 @@
 import { exports } from "cloudflare:workers";
-import { bounded, check, digest, Failure, first, id, now, stmt, username, uuid } from "./common.ts";
+import {
+	body,
+	bounded,
+	check,
+	digest,
+	Failure,
+	first,
+	hex,
+	id,
+	now,
+	stmt,
+	username,
+	uuid,
+} from "./common.ts";
 import type { Data } from "./common.ts";
 const cols =
 	"id,sender,receiver,content,timestamp,edited_at AS editedAt,status,reply_to_id AS replyToId,client_message_id AS clientMessageId";
@@ -225,7 +238,8 @@ export async function media(env: Env, me: string, req: Request, sendNow: boolean
 	check(env.MEDIA, 503, "File storage is not enabled on this preview");
 	const type = req.headers.get("content-type") || "";
 	check(/^multipart\/form-data;/i.test(type), 415);
-	const bytes = await bounded(req, 930_000);
+	// Keep the old form route for small uploads. Large files use streaming multipart requests.
+	const bytes = await bounded(req, 8 * 1024 * 1024);
 	const form = await new Response(bytes, { headers: { "content-type": type } })
 		.formData()
 		.catch(() => null);
@@ -237,7 +251,6 @@ export async function media(env: Env, me: string, req: Request, sendNow: boolean
 		file !== null &&
 			typeof file !== "string" &&
 			file.size > 0 &&
-			file.size <= 900_000 &&
 			username(peer) &&
 			(reply === null || id(reply)),
 	);
@@ -255,6 +268,25 @@ export async function media(env: Env, me: string, req: Request, sendNow: boolean
 		objectKey = "media/" + fileId;
 	const bytesBody = await file.arrayBuffer();
 	const sha = await digest(bytesBody);
+	// Staged objects are private and unreachable. Recover interrupted writes after an hour.
+	await stmt(db, "INSERT INTO media_gc VALUES(?,?)", objectKey, Date.now() + 3_600_000).run();
+	await env.MEDIA.put(objectKey, bytesBody, { sha256: sha, httpMetadata: { contentType: mime } });
+	return publishFile(env, me, peer, reply, fileId, file.name, mime, file.size, sha, sendNow);
+}
+async function publishFile(
+	env: Env,
+	me: string,
+	peer: string,
+	reply: number | null,
+	fileId: string,
+	filename: string,
+	mime: string,
+	length: number,
+	sha: string,
+	sendNow: boolean,
+) {
+	const db = env.DB,
+		objectKey = "media/" + fileId;
 	const link = stmt(
 		db,
 		"INSERT INTO chat_attachment(id,sender,receiver,media_type,object_key,byte_length,sha256) VALUES(?,?,?,?,?,?,?)",
@@ -263,19 +295,16 @@ export async function media(env: Env, me: string, req: Request, sendNow: boolean
 		peer,
 		mime,
 		objectKey,
-		file.size,
+		length,
 		sha,
 	);
-	// Staged objects are private and unreachable. Recover interrupted writes after an hour.
-	await stmt(db, "INSERT INTO media_gc VALUES(?,?)", objectKey, Date.now() + 3_600_000).run();
-	await env.MEDIA.put(objectKey, bytesBody, { sha256: sha, httpMetadata: { contentType: mime } });
 	try {
 		if (!sendNow) {
 			await db.batch([link, stmt(db, "DELETE FROM media_gc WHERE object_key=?", objectKey)]);
 			return { id: fileId };
 		}
 		const name =
-			file.name
+			filename
 				.replaceAll(/[\r\n\0]/g, " ")
 				.trim()
 				.slice(0, 100) || "Attachment";
@@ -335,4 +364,222 @@ export async function cleanup(env: Env) {
 	await env.DB.batch(
 		rows.results.map((x) => stmt(env.DB, "DELETE FROM media_gc WHERE object_key=?", x.object_key)),
 	);
+}
+
+// Keep the R2 upload handle private. Every request rechecks the signed-in sender.
+const MiB = 1024 * 1024;
+const uploadLife = 24 * 60 * 60 * 1000;
+type Upload = {
+	id: string;
+	sender: string;
+	receiver: string;
+	filename: string;
+	media_type: string;
+	byte_length: number;
+	part_size: number;
+	reply_to_id: number | null;
+	upload_id: string;
+	expires_at: number;
+	busy_until: number;
+};
+async function discard(env: Env, row: Upload) {
+	const key = "media/" + row.id;
+	await env.MEDIA.resumeMultipartUpload(key, row.upload_id)
+		.abort()
+		.catch(() => undefined);
+	// A complete request may have succeeded before its response was lost.
+	await stmt(env.DB, "UPDATE media_gc SET due_at=0 WHERE object_key=?", key).run();
+	await cleanup(env);
+}
+async function startUpload(env: Env, me: string, req: Request) {
+	const { receiver, filename, mediaType, size, replyToId } = await body(req);
+	const reply = replyToId ?? null;
+	check(
+		username(receiver) &&
+			typeof filename === "string" &&
+			filename.length <= 512 &&
+			id(size) &&
+			(reply === null || id(reply)),
+	);
+	check(typeof mediaType === "string" && types.has(mediaType), 415, "Unsupported file type");
+	await target(env.DB, me, receiver, reply);
+	const expired = await stmt(
+		env.DB,
+		"DELETE FROM media_upload WHERE id IN (SELECT id FROM media_upload WHERE expires_at<=? AND busy_until<=? LIMIT 4) RETURNING *",
+		Date.now(),
+		Date.now(),
+	).all<Upload>();
+	await Promise.all(expired.results.map((r) => discard(env, r)));
+	// R2 accepts at most 10,000 parts. Normal uploads only need an 8 MiB slice at a time.
+	const partSize = Math.max(8 * MiB, Math.ceil(size / 10_000));
+	const fileId = crypto.randomUUID(),
+		key = "media/" + fileId;
+	const up = await env.MEDIA.createMultipartUpload(key, {
+		httpMetadata: { contentType: mediaType },
+	});
+	try {
+		const result = await stmt(
+			env.DB,
+			`INSERT INTO media_upload(id,sender,receiver,filename,media_type,byte_length,part_size,reply_to_id,upload_id,expires_at)
+    SELECT ?,?,?,?,?,?,?,?,?,? WHERE
+      (SELECT count(*) FROM chat_attachment WHERE sender=?)+(SELECT count(*) FROM media_upload WHERE sender=? AND expires_at>?)<20`,
+			fileId,
+			me,
+			receiver,
+			filename,
+			mediaType,
+			size,
+			partSize,
+			reply,
+			up.uploadId,
+			Date.now() + uploadLife,
+			me,
+			me,
+			Date.now(),
+		).run();
+		check(result.meta.changes === 1, 429, "20-file limit reached");
+	} catch (error) {
+		await up.abort().catch(() => undefined);
+		throw error;
+	}
+	return Response.json({ id: fileId, partSize });
+}
+export async function uploadRoute(
+	env: Env,
+	me: string,
+	req: Request,
+	path: string,
+): Promise<Response> {
+	check(env.MEDIA, 503);
+	if (path === "/media/uploads" && req.method === "POST") {
+		return startUpload(env, me, req);
+	}
+	const [, fileId, action] =
+		/^\/media\/uploads\/([a-f0-9-]{36})(?:\/(complete|[1-9][0-9]{0,4}))?$/.exec(path) || [];
+	check(uuid(fileId), 404);
+	const db = env.DB,
+		key = "media/" + fileId;
+	const row = await first<Upload>(
+		db,
+		"SELECT * FROM media_upload WHERE id=? AND sender=? AND expires_at>?",
+		fileId,
+		me,
+		Date.now(),
+	);
+	const finish = action === "complete" && req.method === "POST";
+	if (!row && finish) {
+		const saved = await first<Message>(
+			db,
+			"SELECT " + cols + " FROM message WHERE attachment_id=? AND sender=?",
+			fileId,
+			me,
+		);
+		check(saved, 404);
+		return Response.json(saved);
+	}
+	check(row, 404);
+	check(row.busy_until <= Date.now(), 409, "Finishing upload");
+	if (!action && req.method === "DELETE") {
+		const removed = await stmt(
+			db,
+			"DELETE FROM media_upload WHERE id=? AND sender=? AND busy_until<=?",
+			fileId,
+			me,
+			Date.now(),
+		).run();
+		// Cascading part removals also count as changes.
+		check(removed.meta.changes > 0, 409);
+		await discard(env, row);
+		return new Response(null, { status: 204 });
+	}
+	const up = env.MEDIA.resumeMultipartUpload(key, row.upload_id);
+	const count = Math.ceil(row.byte_length / row.part_size);
+	if (req.method === "PUT") {
+		const n = Number(action);
+		check(id(n) && n <= count);
+		const length = n === count ? row.byte_length - (n - 1) * row.part_size : row.part_size;
+		check(
+			req.body && Number(req.headers.get("Content-Length")) === length,
+			400,
+			"Incorrect part length",
+		);
+		const part = await up.uploadPart(n, req.body);
+		await db.batch([
+			stmt(
+				db,
+				"INSERT INTO media_upload_part VALUES(?,?,?) ON CONFLICT(file_id,part_number) DO UPDATE SET etag=excluded.etag",
+				fileId,
+				n,
+				part.etag,
+			),
+			stmt(
+				db,
+				"UPDATE media_upload SET expires_at=? WHERE id=? AND sender=?",
+				Date.now() + uploadLife,
+				fileId,
+				me,
+			),
+		]);
+		return new Response(null, { status: 204 });
+	}
+	check(finish, 404);
+	const parts = await stmt(
+		db,
+		"SELECT part_number AS partNumber,etag FROM media_upload_part WHERE file_id=? ORDER BY part_number",
+		fileId,
+	).all<R2UploadedPart>();
+	check(
+		parts.results.length === count && parts.results.every((p, i) => p.partNumber === i + 1),
+		409,
+		"Incomplete upload",
+	);
+	await target(db, me, row.receiver, row.reply_to_id);
+	const lock = await stmt(
+		db,
+		"UPDATE media_upload SET busy_until=? WHERE id=? AND sender=? AND busy_until<=?",
+		Date.now() + 3_600_000,
+		fileId,
+		me,
+		Date.now(),
+	).run();
+	check(lock.meta.changes === 1, 409, "Finishing upload");
+	try {
+		await stmt(
+			db,
+			"INSERT INTO media_gc VALUES(?,?) ON CONFLICT(object_key) DO UPDATE SET due_at=excluded.due_at",
+			key,
+			Date.now() + uploadLife,
+		).run();
+		let object = await env.MEDIA.get(key);
+		if (!object) {
+			await up.complete(parts.results);
+			object = await env.MEDIA.get(key);
+		}
+		check(object && object.size === row.byte_length, 409, "Uploaded size differs");
+		// Hash the finalized bytes without buffering a complete attachment in Worker memory.
+		const digestStream = new crypto.DigestStream("SHA-256");
+		await object.body.pipeTo(digestStream);
+		const sha = hex(new Uint8Array(await digestStream.digest));
+		const saved = await publishFile(
+			env,
+			me,
+			row.receiver,
+			row.reply_to_id,
+			fileId,
+			row.filename,
+			row.media_type,
+			row.byte_length,
+			sha,
+			true,
+		);
+		return Response.json(saved);
+	} catch (error) {
+		await stmt(
+			db,
+			"UPDATE media_upload SET busy_until=0 WHERE id=? AND sender=?",
+			fileId,
+			me,
+		).run();
+		throw error;
+	}
 }

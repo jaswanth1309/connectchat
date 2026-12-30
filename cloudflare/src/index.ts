@@ -1,7 +1,17 @@
 import { exports } from "cloudflare:workers";
 import { auth, authorized, changePassword } from "./auth.ts";
 import { pushRoute } from "./bell.ts";
-import { change, cleanup, conversations, download, history, media, read, send } from "./chat.ts";
+import {
+	change,
+	cleanup,
+	conversations,
+	download,
+	history,
+	media,
+	read,
+	send,
+	uploadRoute,
+} from "./chat.ts";
 import {
 	body,
 	check,
@@ -178,6 +188,12 @@ async function route(req: Request, e: Env, ctx: ExecutionContext): Promise<Respo
 		return Response.json(
 			await change(e, me, Number(p.split("/")[2]), typeof text === "string" ? text : null),
 		);
+	}
+	if (p === "/media/uploads" || p.startsWith("/media/uploads/")) {
+		if (p === "/media/uploads") {
+			ctx.waitUntil(cleanup(e).catch(() => undefined));
+		}
+		return uploadRoute(e, me, req, p);
 	}
 	if ((p === "/media/send" || p === "/media") && m === "POST") {
 		ctx.waitUntil(cleanup(e).catch(() => undefined));

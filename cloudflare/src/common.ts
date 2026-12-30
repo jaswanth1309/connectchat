@@ -36,6 +36,9 @@ export const digest = async (src: ArrayBuffer | string) =>
 export const noContent = () => new Response(null, { status: 204 });
 // Validate each field at its handler boundary. The body is still untrusted JSON.
 export type Data = {
+	filename?: unknown;
+	mediaType?: unknown;
+	size?: unknown;
 	username?: unknown;
 	password?: unknown;
 	refreshToken?: unknown;
