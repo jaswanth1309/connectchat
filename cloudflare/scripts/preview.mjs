@@ -1,13 +1,19 @@
-// Generate only a separate Vercel preview directory. The real Vercel root stays unchanged.
+// Generate separate static directories. Never change the source frontend or publish from this script.
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 const project = fileURLToPath(new URL("../../", import.meta.url));
-export const preview = resolve(project, "cloudflare", ".preview");
+const release = process.argv[2] === "--release";
+export const preview = resolve(project, "cloudflare", release ? ".release" : ".preview");
 export const local = "http://127.0.0.1:8080";
 const backend = process.env.CHAT_API_ORIGIN ?? local;
-if (
+if (release) {
+	if (!/^https:\/\/connectchat-api\.[a-z0-9-]+\.workers\.dev$/.test(backend)) {
+		throw new Error("A release needs the dedicated Connect Chat API origin.");
+	}
+} else if (
 	backend !== local &&
 	!/^https:\/\/connectchat-preview\.[a-z0-9-]+\.workers\.dev$/.test(backend)
 ) {
@@ -37,12 +43,22 @@ const patched = original
 	.replace(/^const API_BASE = .+;$/m, "const API_BASE = " + JSON.stringify(backend) + ";")
 	.replace("+'/ws-native',", "+'/ws-native?as='+encodeURIComponent(state.me),");
 if (/railway\.app/i.test(patched + JSON.stringify(config))) {
-	throw new Error("Refusing to generate a preview with a live Railway URL.");
+	throw new Error("Refusing to generate a frontend with a live Railway URL.");
 }
 mkdirSync(target, { recursive: true });
 for (const asset of assets) {
 	if (asset === "chat.js") {
 		writeFileSync(join(target, asset), patched);
+	} else if (asset === "index.html" && release) {
+		const html = readFileSync(join(src, asset), "utf8");
+		const next = html.replace(
+			/\/chat\.js\?v=\d+/,
+			"/chat.js?v=cf-" + createHash("sha256").update(patched).digest("hex").slice(0, 12),
+		);
+		if (next === html) {
+			throw new Error("Check frontend script version.");
+		}
+		writeFileSync(join(target, asset), next);
 	} else {
 		copyFileSync(join(src, asset), join(target, asset));
 	}

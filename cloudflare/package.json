@@ -10,7 +10,8 @@
 		"format": "vp fmt",
 		"test": "vp test",
 		"typecheck": "cf workers types && vp check --no-fmt --no-lint",
-		"preview:build": "node scripts/preview.mjs"
+		"preview:build": "node scripts/preview.mjs",
+		"release:build": "node scripts/preview.mjs --release"
 	},
 	"dependencies": {
 		"@block65/webcrypto-web-push": "^2.0.0",

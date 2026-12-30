@@ -1,6 +1,12 @@
 # Connect Chat on Cloudflare
 
-This is an isolated backend preview. Keep the current Vercel frontend, session proxy and Railway service running until an approved cutover. The preview has no public route. Use synthetic accounts and keys for tests.
+This directory contains the Cloudflare chat backend and a separate frontend release build. The default configuration is for an isolated preview with no public route. Use synthetic accounts and keys for tests. Keep preview and production storage and secrets separate.
+
+## Release build
+
+Run `npm run release:build` in this directory with `CHAT_API_ORIGIN` set to the verified HTTPS origin for the production Connect Chat Worker. The generated `.release/` directory contains only the static client and Vercel configuration. Deploy that directory as the project root. Check its ten source files against the deployment manifest. The build changes the REST destination, first-party session rewrite, WebSocket username hint and client cache version together.
+
+The original repository root still targets the previous backend. Deploying it directly would revert routing. Keep the old chat deployment stopped while the Cloudflare database accepts writes. Leave unrelated resources in the shared project unchanged.
 
 ## Run locally
 
@@ -10,7 +16,7 @@ Use Node 24.11+ and Python 3.11+. From this directory run the following commands
 npm ci --ignore-scripts
 npm run check
 npm test -- --run
-node --test ../tests/*.test.cjs
+(cd .. && node --test tests/*.test.cjs)
 python3 -m unittest discover -s migration
 npm run dev
 ```
@@ -32,11 +38,11 @@ Set `CHAT_D1_ID` only for the verified preview database. Use an exact dedicated 
 
 ## Data rehearsal
 
-The SQL in `migration/read-chat.sql` is for a later controlled export. It requires a verified PostgreSQL schema, a read-only role and confirmation that every row in the six listed relations belongs to Connect Chat. Stop if any table serves more than one application. The exporter runs a repeatable read with explicit columns. Its output contains sensitive records. Avoid terminal output, logs, public storage, repository artifacts and insecure temporary files.
+Use `migration/read-chat.sql` only for a controlled, authorized export. It requires a verified PostgreSQL schema, a read-only role and confirmation that every row in the six listed relations belongs to Connect Chat. Stop if any table serves more than one application. The exporter runs a repeatable read with explicit columns. Its output contains sensitive records. Avoid terminal output, logs, public storage, repository artifacts and insecure temporary files.
 
 `migration/rehearse.py` consumes that JSON Lines stream on standard input. It never connects to a service or uploads data. It checks the manifest, numeric IDs, login formats, message retries, pair membership, unread counts, attachment lengths and SHA-256 digests, and device-session relationships against an in-memory SQLite database. It keeps no file bytes after each check. The original Java summary timestamp may differ from the message timestamp. Review all reported offsets. Duplicate summaries, unsupported providers and data mismatches block approval.
 
-Only the synthetic tests have run. The SQL needs validation against the actual schema and timestamp types. This checker does not import records into live D1 or copy payloads to R2.
+For small snapshots, `migration/prepare.py` validates the entire export before preparing the rows and media in memory. It preserves the source conversation IDs and separate summary timestamps. Upload each private object and verify its digest before writing metadata. Apply conversation rows before messages so the insert trigger can reuse the original IDs. Compare every typed field, table count and media digest after the last source write. The local tools have no deployment credentials or automatic cloud writes.
 
 ## Readiness and rollback
 
