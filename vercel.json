@@ -3,7 +3,8 @@
   "outputDirectory": "public",
   "git": {
     "deploymentEnabled": {
-      "cloudflare/connectchat-preview": false
+      "cloudflare/connectchat-preview": false,
+      "cloudflare/connectchat-ci": false
     }
   },
   "rewrites": [

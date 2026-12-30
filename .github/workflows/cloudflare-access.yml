@@ -1,0 +1,51 @@
+name: Connect Chat - Verify Cloudflare access
+
+# This branch is operated deliberately, separately from app development.
+# Initial push or an explicit retry only validates credentials. It never deploys.
+on:
+  push:
+    branches:
+      - cloudflare/connectchat-ci
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: connectchat-cloudflare-access
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'jaswanth1309/connectchat' && github.ref == 'refs/heads/cloudflare/connectchat-ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: connectchat-cloudflare
+    steps:
+      - name: Check access to the existing Connect Chat Worker
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${CLOUDFLARE_API_TOKEN}" ]]; then
+            echo "::error::Configure CLOUDFLARE_API_TOKEN in the connectchat-cloudflare environment."
+            exit 1
+          fi
+          if [[ ! "${CLOUDFLARE_ACCOUNT_ID}" =~ ^[0-9a-fA-F]{32}$ ]]; then
+            echo "::error::Configure the Connect Chat Cloudflare account ID as CLOUDFLARE_ACCOUNT_ID in the environment."
+            exit 1
+          fi
+          api="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}"
+          response="$(mktemp)"
+          trap 'rm -f "$response"' EXIT
+          # Do not print response bodies, resource identifiers, or tokens.
+          curl --silent --show-error --fail --max-time 30 \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "$api/tokens/verify" -o "$response"
+          jq -e '.success == true and .result.status == "active"' "$response" >/dev/null
+          echo "Account token is active."
+          curl --silent --show-error --fail --max-time 30 \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "$api/workers/scripts/connectchat-api/settings" -o "$response"
+          jq -e '.success == true and (.result | type == "object")' "$response" >/dev/null
+          echo "Connect Chat Worker configuration is accessible. No resources changed."
