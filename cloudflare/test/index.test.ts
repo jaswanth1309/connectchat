@@ -486,3 +486,53 @@ it("supports a single final part, rejects the wrong sender and cancels without p
 	expect((await api(next.path + "/complete", "POST", {}, a)).status).toBe(200);
 	expect(await env.DB.prepare("SELECT count(*) n FROM message").first("n")).toBe(1);
 });
+
+it("checks the current session on insert and replay and cannot broadcast a rejected send", async () => {
+	const a = await signIn("Alpha"),
+		b = await signIn("Bravo");
+	const key = crypto.randomUUID();
+	const payload = { receiver: "Bravo", content: "committed", clientMessageId: key };
+	expect((await api("/messages", "POST", { ...payload, receiver: "Ghost" }, a.token)).status).toBe(
+		404,
+	);
+	expect((await api("/messages", "POST", payload, a.token)).status).toBe(200);
+	expect((await api("/auth/session/logout", "POST", {}, "", a.cookie)).status).toBe(204);
+	for (const clientMessageId of [key, crypto.randomUUID()]) {
+		expect((await api("/messages", "POST", { ...payload, clientMessageId }, a.token)).status).toBe(
+			401,
+		);
+	}
+	expect(
+		await (await api("/messages/history?receiver=Alpha", "GET", undefined, b.token)).json(),
+	).toMatchObject([{ content: "committed", status: "SENT" }]);
+});
+
+it("publishes committed text to an online receiver, keeps the original after retry and never downgrades a read", async () => {
+	const a = await signIn("Alpha"),
+		b = await signIn("Bravo");
+	const alice = await subscribe("Alpha", a.token),
+		bob = await subscribe("Bravo", b.token);
+	try {
+		const key = crypto.randomUUID();
+		const payload = { receiver: "Bravo", content: "live", clientMessageId: key };
+		const got = waitMessage(bob, key),
+			echo = waitMessage(alice, key),
+			receipt = waitMessage(alice, '"status":"DELIVERED"');
+		const saved = await (await api("/messages", "POST", payload, a.token)).json<Msg>();
+		expect(saved.status).toBe("SENT");
+		expect(await got).toContain('"id":' + saved.id);
+		expect(await echo).toContain('"id":' + saved.id);
+		expect(await receipt).toContain('"throughId":' + saved.id);
+		const seen = waitMessage(alice, '"status":"READ"');
+		emit(bob, "read-messages", { sender: "Alpha", throughId: saved.id });
+		await seen;
+		const replay = await (await api("/messages", "POST", payload, a.token)).json<Msg>();
+		expect(replay).toMatchObject({ id: saved.id, status: "READ" });
+		expect(
+			await (await api("/messages/history?receiver=Alpha", "GET", undefined, b.token)).json(),
+		).toMatchObject([{ id: saved.id, status: "READ" }]);
+	} finally {
+		alice.close();
+		bob.close();
+	}
+});

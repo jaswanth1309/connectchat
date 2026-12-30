@@ -141,6 +141,9 @@ button.action{background:var(--primary);color:white;font-size:15px;font-weight:6
 .bubble .text{display:inline;white-space:pre-wrap;unicode-bidi:isolate}
 .out .bubble{background:linear-gradient(132deg,#316aff,#2156e3);color:white;border-radius:19px 19px 5px 19px;box-shadow:none;transform:translateX(calc(-1 * var(--shift)))}
 .bubble .meta{white-space:nowrap;font-size:11px;line-height:1;margin-left:6px;font-weight:500}
+.pending-row .meta{display:inline-flex;align-items:center;gap:6px;vertical-align:middle}
+.pending-row .meta button{background:none;color:inherit;font:inherit;font-weight:700;text-decoration:underline;padding:6px 2px;border:none}
+.pending-row .bubble{user-select:text;-webkit-user-select:text}
 .bubble .meta:empty{display:none}
 .edited{opacity:.85}
 .edited+.ticks{margin-left:5px}

@@ -109,12 +109,14 @@ export class Inbox extends DurableObject<Env> {
 	connected(): boolean {
 		return this.sockets().some((ws) => !!state(ws).topics.messages);
 	}
-	publish(topic: string, data: unknown): void {
+	publish(topic: string, data: unknown): boolean {
+		let delivered = false;
 		if (topics.has(topic)) {
 			for (const ws of this.sockets()) {
-				packet(ws, topic, data);
+				delivered = packet(ws, topic, data) || delivered;
 			}
 		}
+		return delivered;
 	}
 	revoke(sid: number): void {
 		for (const ws of this.sockets()) {
@@ -240,9 +242,6 @@ export class Inbox extends DurableObject<Env> {
 			case "read-messages":
 				await read(this.env.DB, me, d);
 				break;
-			case "private-message":
-				await send(this.env, me, d);
-				break;
 			case "viewing":
 				await this.view(ws, a, peer);
 				break;
@@ -321,10 +320,16 @@ export class Inbox extends DurableObject<Env> {
 				return;
 			}
 			const route = fields.get("destination") || "";
-			check(cmd === "SEND" && route.startsWith("/app/") && (await valid(this.env, a.session)));
+			check(cmd === "SEND" && route.startsWith("/app/"));
 			const obj: unknown = JSON.parse(normalized.slice(stop + 2));
 			check(record(obj));
-			await this.action(ws, a, route.slice(5), obj);
+			if (route === "/app/private-message") {
+				// send() verifies the current session in the same statement as the write.
+				await send(this.env, a.session, obj, this.ctx);
+			} else {
+				check(await valid(this.env, a.session));
+				await this.action(ws, a, route.slice(5), obj);
+			}
 		}
 	}
 	async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {

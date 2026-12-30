@@ -44,7 +44,9 @@ function key(e: Env) {
 	check(bytes.length >= 64, 503, "Session signing not configured");
 	return bytes;
 }
-export async function authorized(env: Env, authorization: string | null): Promise<Session> {
+// Only the atomic text INSERT in chat.ts may use verified claims without a separate
+// session read. All other endpoints must use authorized().
+export async function verifyAccess(env: Env, authorization: string | null): Promise<Session> {
 	check(
 		authorization && authorization.startsWith("Bearer ") && authorization.length < 4096,
 		401,
@@ -57,7 +59,10 @@ export async function authorized(env: Env, authorization: string | null): Promis
 	}).catch(() => null);
 	const p = claims?.payload;
 	check(p && p.type === "access" && username(p.sub) && id(p.sid) && p.exp, 401, reject);
-	const s = { user: p.sub, sid: p.sid, until: p.exp * 1000 };
+	return { user: p.sub, sid: p.sid, until: p.exp * 1000 };
+}
+export async function authorized(env: Env, authorization: string | null): Promise<Session> {
+	const s = await verifyAccess(env, authorization);
 	check(await valid(env, s), 401, reject);
 	return s;
 }

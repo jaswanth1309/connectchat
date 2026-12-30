@@ -1,5 +1,5 @@
 import { exports } from "cloudflare:workers";
-import { auth, authorized, changePassword } from "./auth.ts";
+import { auth, authorized, changePassword, verifyAccess } from "./auth.ts";
 import { pushRoute } from "./bell.ts";
 import {
 	change,
@@ -26,35 +26,51 @@ import {
 export { Passwords } from "./auth.ts";
 export { Inbox } from "./inbox.ts";
 
-async function online(db: D1Database) {
-	const rows = await stmt(
+function onlineQuery(db: D1Database) {
+	return stmt(
 		db,
 		"SELECT username FROM users WHERE last_seen>? ORDER BY last_seen DESC LIMIT 512",
 		now(-30_000),
-	).all<{ username: string }>();
+	);
+}
+async function online(db: D1Database) {
+	const rows = await onlineQuery(db).all<{ username: string }>();
 	return rows.results.map((row) => row.username);
 }
 async function presence(db: D1Database, me: string, peer: unknown) {
 	check(!peer || username(peer));
-	await stmt(
-		db,
-		"UPDATE users SET last_seen=? WHERE username=? AND (last_seen IS NULL OR last_seen<?)",
-		now(),
-		me,
-		now(-12_000),
-	).run();
-	const onlineUsers = await online(db);
+	const batch = [
+		stmt(
+			db,
+			"UPDATE users SET last_seen=? WHERE username=? AND (last_seen IS NULL OR last_seen<?)",
+			now(),
+			me,
+			now(-12_000),
+		),
+		onlineQuery(db),
+	];
+	if (username(peer) && peer !== me) {
+		batch.push(
+			stmt(
+				db,
+				`SELECT last_seen,COALESCE(hide_last_seen,0)=0 AND
+    EXISTS(SELECT 1 FROM message WHERE sender=? AND receiver=? LIMIT 1) AS allowed FROM users WHERE username=?`,
+				peer,
+				me,
+				peer,
+			),
+		);
+	}
+	const [, active, details] = await db.batch<{
+		username: string;
+		last_seen: string | null;
+		allowed: number;
+	}>(batch);
+	const onlineUsers = active.results.map((item) => item.username);
 	if (!username(peer) || peer === me) {
 		return { onlineUsers, peer: null };
 	}
-	const row = await first<{ last_seen: string | null; allowed: number }>(
-		db,
-		`SELECT last_seen,COALESCE(hide_last_seen,0)=0 AND
-    EXISTS(SELECT 1 FROM message WHERE sender=? AND receiver=? LIMIT 1) AS allowed FROM users WHERE username=?`,
-		peer,
-		me,
-		peer,
-	);
+	const row = details.results[0];
 	const connected =
 		!!row &&
 		(!row.last_seen || Date.parse(row.last_seen) > Date.now() - 30_000) &&
@@ -101,6 +117,10 @@ async function route(req: Request, e: Env, ctx: ExecutionContext): Promise<Respo
 	}
 	if (p.startsWith("/auth/") && m === "POST") {
 		return auth(req, e, p);
+	}
+	if (p === "/messages" && m === "POST") {
+		const s = await verifyAccess(e, req.headers.get("Authorization"));
+		return Response.json(await send(e, s, await body(req), ctx));
 	}
 	const s = await authorized(e, req.headers.get("Authorization")),
 		me = s.user,
@@ -174,9 +194,6 @@ async function route(req: Request, e: Env, ctx: ExecutionContext): Promise<Respo
 	}
 	if (p === "/messages/history" && m === "GET") {
 		return Response.json(await history(db, me, url.searchParams.get("receiver")));
-	}
-	if (p === "/messages" && m === "POST") {
-		return Response.json(await send(e, me, await body(req)));
 	}
 	if (p === "/messages/read" && m === "POST") {
 		await read(db, me, await body(req));

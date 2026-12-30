@@ -13,7 +13,8 @@ import {
 	username,
 	uuid,
 } from "./common.ts";
-import type { Data } from "./common.ts";
+import { valid } from "./auth.ts";
+import type { Data, Session } from "./common.ts";
 const cols =
 	"id,sender,receiver,content,timestamp,edited_at AS editedAt,status,reply_to_id AS replyToId,client_message_id AS clientMessageId";
 const pair = "((sender=? AND receiver=?) OR (sender=? AND receiver=?))";
@@ -122,12 +123,37 @@ async function target(db: D1Database, me: string, peer: string, reply: number | 
 		);
 	}
 }
+// Keep both broadcasts off the HTTP response path. Only a successful send to
+// a subscribed socket can advance delivery. A concurrent READ always wins.
+async function deliverText(db: D1Database, saved: Message) {
+	const { sender, receiver, id: messageId } = saved;
+	const received = await inbox(receiver).publish("messages", { ...saved, status: "DELIVERED" });
+	if (!received) {
+		return;
+	}
+	const marked = await stmt(
+		db,
+		"UPDATE message SET status='DELIVERED' WHERE id=? AND status='SENT'",
+		messageId,
+	).run();
+	if (marked.meta.changes) {
+		await inbox(sender).publish("read-receipts", {
+			sender,
+			receiver,
+			fromId: messageId,
+			throughId: messageId,
+			status: "DELIVERED",
+		});
+	}
+}
 export async function send(
 	env: Env,
-	me: string,
+	session: Session,
 	data: Data,
-	upload?: { link: D1PreparedStatement; objectKey: string; fileId: string },
+	ctx: Pick<ExecutionContext, "waitUntil">,
 ): Promise<Message> {
+	const { user: me, sid, until } = session,
+		db = env.DB;
 	const { receiver: peer, content } = data;
 	const reply = data.replyToId ?? null,
 		key = data.clientMessageId ?? null;
@@ -140,22 +166,71 @@ export async function send(
 			!content.includes("\0"),
 	);
 	check((reply === null || id(reply)) && (key === null || uuid(key)));
-	check(!!upload || !fileRef.test(content.trim()), 400, "Upload attachments using media/send");
-	const db = env.DB;
-	const prior = () =>
-		first<Message>(
+
+	check(!fileRef.test(content.trim()), 400, "Upload attachments using media/send");
+	check(until > Date.now(), 401, "Please sign in again");
+	// D1 enforces session revocation, recipient, reply ownership and deduplication
+	// at commit time. Normal sends require a single trip to the database.
+	const stamp = now();
+	const saved = await first<Message>(
+		db,
+		`INSERT INTO message(sender,receiver,content,timestamp,status,reply_to_id,client_message_id)
+ SELECT ?,?,?,?,'SENT',?,?
+ WHERE EXISTS (SELECT 1 FROM refresh_token WHERE id=? AND username=? AND expiry_date>?)
+ AND EXISTS (SELECT 1 FROM users WHERE username=?)
+ AND (? IS NULL OR EXISTS (SELECT 1 FROM message WHERE id=? AND ${pair}))
+ ON CONFLICT(sender,receiver,client_message_id) WHERE client_message_id IS NOT NULL DO NOTHING RETURNING ${cols}`,
+		me,
+		peer,
+		content,
+		stamp,
+		reply,
+		key,
+		sid,
+		me,
+		stamp,
+		peer,
+		reply,
+		reply,
+		me,
+		peer,
+		peer,
+		me,
+	);
+	if (saved) {
+		ctx.waitUntil(
+			Promise.allSettled([deliverText(db, saved), inbox(me).publish("messages", saved)]),
+		);
+		return saved;
+	}
+	// Only replays and invalid sends need further reads. Check the session before
+	// returning any prior message, even when a request repeats its exact UUID.
+	check(await valid(env, session), 401, "Please sign in again");
+	if (key) {
+		const prev = await first<Message>(
 			db,
 			"SELECT " + cols + " FROM message WHERE sender=? AND receiver=? AND client_message_id=?",
 			me,
 			peer,
 			key,
 		);
-	if (key) {
-		const prev = await prior();
 		if (prev) {
 			return prev;
 		}
 	}
+	await target(db, me, peer, reply);
+	throw new Failure(409, "Try again");
+}
+
+async function sendAttachment(
+	env: Env,
+	me: string,
+	peer: string,
+	reply: number | null,
+	content: string,
+	upload: { link: D1PreparedStatement; objectKey: string; fileId: string },
+): Promise<Message> {
+	const db = env.DB;
 	await target(db, me, peer, reply);
 	const connected = await inbox(peer).connected();
 	// If the reply disappeared after validation, NOT NULL aborts the whole D1 batch.
@@ -163,7 +238,7 @@ export async function send(
 		db,
 		`INSERT INTO message(sender,receiver,content,timestamp,status,reply_to_id,client_message_id,attachment_id)
     VALUES(?,?,CASE WHEN ? IS NULL OR EXISTS(SELECT 1 FROM message WHERE id=? AND ${pair}) THEN ? END,?,?,?,?,?)
-    ON CONFLICT(sender,receiver,client_message_id) WHERE client_message_id IS NOT NULL DO NOTHING RETURNING ${cols}`,
+    RETURNING ${cols}`,
 		me,
 		peer,
 		reply,
@@ -176,19 +251,17 @@ export async function send(
 		now(),
 		connected ? "DELIVERED" : "SENT",
 		reply,
-		key,
-		upload?.fileId ?? null,
+		null,
+		upload.fileId,
 	);
-	const batch = upload
-		? [upload.link, stmt(db, "DELETE FROM media_gc WHERE object_key=?", upload.objectKey), insert]
-		: [insert];
-	const results = await db.batch<Message>(batch);
+
+	const results = await db.batch<Message>([
+		upload.link,
+		stmt(db, "DELETE FROM media_gc WHERE object_key=?", upload.objectKey),
+		insert,
+	]);
 	const saved = results.at(-1)?.results[0];
-	if (!saved) {
-		const prev = await prior();
-		check(prev, 409, "Try again");
-		return prev;
-	}
+	check(saved, 409, "Try again");
 	await notify(me, peer, "messages", saved);
 	return saved;
 }
@@ -308,12 +381,11 @@ async function publishFile(
 				.replaceAll(/[\r\n\0]/g, " ")
 				.trim()
 				.slice(0, 100) || "Attachment";
-		return await send(
-			env,
-			me,
-			{ receiver: peer, replyToId: reply, content: "attachment:" + fileId + ":" + name },
-			{ link, objectKey, fileId },
-		);
+		return await sendAttachment(env, me, peer, reply, "attachment:" + fileId + ":" + name, {
+			link,
+			objectKey,
+			fileId,
+		});
 	} catch (error) {
 		// On an ambiguous commit, confirm the object is unreferenced before deleting.
 		await stmt(db, "UPDATE media_gc SET due_at=0 WHERE object_key=?", objectKey)

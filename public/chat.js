@@ -35,8 +35,10 @@ function toast(msg, type){
   document.getElementById('toasts').appendChild(t);
   setTimeout(()=>{ t.style.opacity='0'; t.style.transition='opacity .3s'; setTimeout(()=>t.remove(),300); }, 3500);
 }
+const clockFormat=new Intl.DateTimeFormat([], {hour:'2-digit',minute:'2-digit'});
+const dateFormat=new Intl.DateTimeFormat([], {month:'short',day:'numeric',year:'numeric'});
 function fmtTime(iso){
-  try{ const d = new Date(iso); return d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}); }catch(e){ return ''; }
+  try{ return clockFormat.format(new Date(iso)); }catch(e){ return ''; }
 }
 function fmtDay(iso){
   const d = new Date(iso), today = new Date();
@@ -44,7 +46,7 @@ function fmtDay(iso){
   const yest = new Date(today); yest.setDate(yest.getDate()-1);
   if(isToday) return 'Today';
   if(d.toDateString() === yest.toDateString()) return 'Yesterday';
-  return d.toLocaleDateString([], {month:'short', day:'numeric', year:'numeric'});
+  return dateFormat.format(d);
 }
 
 /* Display names are labels only; immutable usernames remain identity keys. */
@@ -514,7 +516,7 @@ async function openChat(username, fromHistory=false){
   renderChatList();
   renderRightPanel(username);
   if(state.messages[username]?.length)renderMessages({goToEnd:true});
-  else thread.innerHTML=skeletonMessages();
+  else{thread.innerHTML=skeletonMessages();paintOutbox(true)}
   changeView(username);pollPresence();
   const version=revision;
   try{
@@ -529,7 +531,7 @@ async function openChat(username, fromHistory=false){
     if(state.activeChat!==username)return;
     if(state.messages[username]?.length){toast('Unable to sync. Showing saved chats.');return}
     thread.innerHTML='<div class="rp-empty">Could not load chat. <button id="reloadChat">Retry</button></div>';
-    by('reloadChat').onclick=()=>openChat(username);
+    by('reloadChat').onclick=()=>openChat(username);paintOutbox();
   }
 }
 function skeletonMessages(){
@@ -627,7 +629,7 @@ function renderMessages({animateId=null,goToEnd=false}={}){
   if(reset){thread.replaceChildren();rows.clear();displayedUser=user;lastFilter=q}
   if(!msgs.length){
     thread.innerHTML='<div class="rp-empty" style="margin:auto;">'+(q?'No matching messages.':'No messages yet — say hello 👋')+'</div>';
-    renderRightPanel(user);return;
+    paintOutbox(stick);renderRightPanel(user);return;
   }
   const lookup=new Map(allMessages.map(m=>[m.id,m]));
   let day='',previous=null;
@@ -652,24 +654,26 @@ function renderMessages({animateId=null,goToEnd=false}={}){
     day=date;previous=row;
     if(m.sender===state.me)setTicks(row,m.status||'SENT');
   }
+  paintOutbox();
   if(stick)thread.scrollTop=thread.scrollHeight;
   renderRightPanel(user);
   scheduleRead();
 }
-function appendMessage(msg,history,incoming){
+function appendMessage(msg,history,incoming,confirmed=false){
   if(!rows.size || history.length<2 || lastFilter || displayedUser!==state.activeChat || history.at(-1)!==msg){
-    renderMessages({animateId:msg.id,goToEnd:!incoming});
+    renderMessages({animateId:confirmed?null:msg.id,goToEnd:!incoming});
     return;
   }
   const stick=!incoming || nearBottom();
+  const waiting=thread.lastElementChild?.classList.contains('pending-row')?thread.querySelector('.pending-row'):null;
   const day=fmtDay(msg.timestamp);
   if(day!==fmtDay(history.at(-2).timestamp)){
     const sep=document.createElement('div');sep.className='date-sep';
-    sep.append(document.createElement('span'));sep.firstChild.textContent=day;thread.append(sep);
+    sep.append(document.createElement('span'));sep.firstChild.textContent=day;thread.insertBefore(sep,waiting);
   }
   const source=msg.replyToId?history.find(m=>m.id===msg.replyToId):null;
-  const row=createRow(msg,new Map(source?[[source.id,source]]:[]),true);
-  rows.set(msg.id,row);thread.append(row);
+  const row=createRow(msg,new Map(source?[[source.id,source]]:[]),!confirmed);
+  rows.set(msg.id,row);thread.insertBefore(row,waiting);
   if(!incoming)setTicks(row,msg.status||'SENT');
   if(stick)thread.scrollTop=thread.scrollHeight;
   if(mediaPattern.test(msg.content)||/https?:/.test(msg.content))renderRightPanel(state.activeChat);
@@ -731,6 +735,7 @@ function applyChange(change){
 function mergeHistory(user,messages){
   const existing=new Map((state.messages[user]||[]).map(m=>[m.id,m]));
   state.messages[user]=messages.filter(m=>!removedIds.has(m.id)).map(m=>{
+    if(m.sender===state.me){confirmPending(m);mergeReceipt(m)}
     const old=existing.get(m.id);
     if(old&&tickRanks[old.status]>tickRanks[m.status])m.status=old.status;
     if(old?.editedAt&&(!m.editedAt||old.editedAt>m.editedAt)){
@@ -746,16 +751,13 @@ async function syncChats(){
   syncing=true;
   const version=revision,user=state.activeChat;
   try{
-    const r=await api('/conversations');
-    if(!r.ok)return;
-    const chats=await r.json();
+    const [chats,messages]=await Promise.all([
+      api('/conversations').then(r=>r.ok?r.json():null),
+      user?api('/messages/history?receiver='+encodeURIComponent(user)).then(r=>r.ok?r.json():null).catch(()=>null):null
+    ]);
     if(version!==revision){resync=true;return}
-    state.conversations=chats;rememberConversationNames(chats);renderChatList();
-    if(!user||user!==state.activeChat)return;
-    const hist=await api('/messages/history?receiver='+encodeURIComponent(user));
-    if(!hist.ok)return;
-    const messages=await hist.json();
-    if(version!==revision){resync=true;return}
+    if(chats){state.conversations=chats;rememberConversationNames(chats);renderChatList()}
+    if(!user||!messages)return;
     if(user===state.activeChat&&JSON.stringify(state.messages[user])!==JSON.stringify(messages)){
       mergeHistory(user,messages);refreshTranscript(user);
     }
@@ -814,7 +816,7 @@ function cancelDrag(){
 }
 thread.addEventListener('pointerdown',e=>{
   cancelDrag();
-  if(!e.isPrimary||e.button!==0||e.target.closest('.reply-btn'))return;
+  if(!e.isPrimary||e.button!==0||e.target.closest('.reply-btn,.pending-row'))return;
   const bubble=e.target.closest('.bubble'),row=bubble?.closest('.msg-row');
   drag={row,bubble,button:row?.querySelector('.reply-btn'),id:e.pointerId,x:e.clientX,y:e.clientY};
   if(row)drag.hold=setTimeout(()=>{
@@ -866,7 +868,7 @@ thread.addEventListener('click',e=>{
 },true);
 thread.addEventListener('contextmenu',e=>{
   const row=e.target.closest('.bubble')?.closest('.msg-row');
-  if(!row)return;
+  if(!row||row.classList.contains('pending-row'))return;
   e.preventDefault();
   if(!actions.open){cancelDrag();openActions(row)}
 });
@@ -901,9 +903,13 @@ function scheduleRead(){
 
 /* ---------------- PRESENCE (polling) ---------------- */
 let presenceGeneration=0;
-async function pollPresence(){
+let recentPeer,recentPoll=0;
+async function pollPresence(coalesce=false){
   if(!state.me||document.hidden)return;
-  const user=state.me, peer=state.activeChat, generation=++presenceGeneration;
+  const user=state.me, peer=state.activeChat;
+  if(coalesce&&peer===recentPeer&&Date.now()-recentPoll<600)return;
+  recentPeer=peer;recentPoll=Date.now();
+  const generation=++presenceGeneration;
   try{
     let res=await api('/users/me/presence',{method:'POST',body:JSON.stringify({peer}),cache:'no-store'});
     // The previous backend remains available during a rolling deployment.
@@ -927,7 +933,7 @@ async function pollPresence(){
     state.onlineUsers=online;
     if(changed)chatListEl.querySelectorAll('[data-avatar]').forEach(avatar=>{
       const dot=avatar.querySelector('.online-dot');
-      if(online.has(avatar.dataset.avatar)){
+      if(online.has(avatar.closest('[data-user]')?.dataset.user)){
         if(!dot){
           const badge=document.createElement('div');
           badge.className='online-dot';avatar.append(badge);
@@ -1121,16 +1127,26 @@ function previewText(content){
 }
 function renderRightPanel(username){
   const el=by('rpContent'),online=presenceFor(username).online,msgs=state.messages[username]||[];
-  const media=msgs.filter(m=>mediaPattern.test(m.content)).reverse().slice(0,12);
-  const links=msgs.flatMap(m=>m.content.match(/https?:\/\/[^\s<>"']+/ig)||[]).reverse().slice(0,10);
+  const media=[],links=[];
+  for(let i=msgs.length-1;i>=0&&(media.length<12||links.length<10);i--){
+    const m=msgs[i];
+    if(media.length<12&&mediaPattern.test(m.content))media.push(m);
+    if(links.length<10&&m.content.includes('://')){
+      const urls=m.content.match(/https?:\/\/[^\s<>"']+/ig)||[];
+      links.push(...urls.reverse().slice(0,10-links.length));
+    }
+  }
   el.innerHTML=`<div class="rp-center"><div class="avatar lg" id="rpAvatar"></div>
       <h3>${escapeHtml(displayNameFor(username))}</h3>${displayNameFor(username)!==username?'<div class="profile-username">@'+escapeHtml(username)+'</div>':''}<div class="status" style="color:${online?'var(--success)':'var(--text-2)'}">${escapeHtml(presenceLabel(username))}</div></div>
     <div class="rp-section"><h4>Shared files and media</h4><div class="rp-empty">${media.length?media.map(m=>attachmentMarkup(m.content)).join('<br>'):'No shared media yet.'}</div></div>
     <div class="rp-section"><h4>Shared links</h4><div class="rp-empty">${links.length?links.map(url=>'<a href="'+escapeHtml(url)+'" target="_blank" rel="noreferrer noopener">'+escapeHtml(url)+'</a>').join('<br>'):'No links shared yet.'}</div></div>`;
   renderAvatar(by('rpAvatar'), displayNameFor(username));
 }
+let listFrame;
 function messageArrived(msg){
   const incoming=msg.sender!==state.me;
+  const confirmed=!incoming&&confirmPending(msg);
+  if(!incoming)mergeReceipt(msg);
   const user=incoming?msg.sender:msg.receiver;
   const open=state.activeChat===user,arr=state.messages[user]??=[];
   if(removedIds.has(msg.id)||arr.some(m=>m.id===msg.id))return;
@@ -1139,12 +1155,14 @@ function messageArrived(msg){
   if(arr.length>1 && arr.at(-2).id>msg.id)arr.sort((a,b)=>a.id-b.id);
   const idx=state.conversations.findIndex(c=>c.otherUser===user);
   const c=idx>=0?state.conversations.splice(idx,1)[0]:{otherUser:user,unreadCount:0};
-  c.lastMessage=msg.content;c.lastMessageTime=msg.timestamp;
+  const last=arr.at(-1);
+  c.lastMessage=last.content;c.lastMessageTime=last.timestamp;
   if(incoming)c.unreadCount++;
-  state.conversations.unshift(c);renderChatList();
+  state.conversations.unshift(c);
+  if(!listFrame)listFrame=requestAnimationFrame(()=>{listFrame=null;renderChatList()});
   if(open){
     if(incoming)by('typingRow').style.display='none';
-    appendMessage(msg,arr,incoming);
+    appendMessage(msg,arr,incoming,confirmed);
   }
 }
 let socket,reconnectTimer,typingTimer,lastTyped=0,tries=0;
@@ -1345,13 +1363,39 @@ function changeView(user){
 setInterval(()=>{if(!document.hidden&&state.activeChat)changeView(state.activeChat)},12000);
 window.addEventListener('pagehide',()=>changeView(null));
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+// An incoming receipt can beat the HTTP response and even the sender echo.
+const receiptCache=new Map();
+function mergeReceipt(m){
+  const cached=receiptCache.get(m.receiver);
+  if(!cached)return;
+  const rank=cached.read>=m.id?'READ':cached.delivered>=m.id||cached.single.has(m.id)?'DELIVERED':null;
+  if(rank&&tickRanks[rank]>tickRanks[m.status])m.status=rank;
+  cached.single.delete(m.id);
+}
 function applyReceipt(receipt){
-  const {receiver:user,throughId,status='READ'}=receipt;
-  for(const m of state.messages[user]||[]){
-    if(m.sender!==state.me || (throughId!=null && m.id>throughId) || tickRanks[m.status]>=tickRanks[status])continue;
-    m.status=status;
-    const row=user===displayedUser&&rows.get(m.id);
-    if(row)setTicks(row,status);
+  const {receiver:user,throughId,fromId,status='READ'}=receipt;
+  const exact=fromId!=null&&fromId===throughId;
+  const cached=receiptCache.get(user)||{read:0,delivered:0,single:new Set()};
+  receiptCache.set(user,cached);
+  if(!exact&&throughId!=null){
+    const field=status==='READ'?'read':'delivered';
+    cached[field]=Math.max(cached[field],throughId);
+  }
+  const history=state.messages[user]||[];
+  for(let i=history.length-1;i>=0;i--){
+    const m=history[i];
+    if(m.sender!==state.me||(throughId!=null&&m.id>throughId))continue;
+    if(exact&&m.id!==throughId)break;
+    if(tickRanks[m.status]<tickRanks[status]){
+      m.status=status;
+      const row=user===displayedUser&&rows.get(m.id);
+      if(row)setTicks(row,status);
+    }
+    if(exact)return;
+  }
+  if(exact){
+    cached.single.add(throughId);
+    if(cached.single.size>128)cached.single.delete(cached.single.values().next().value);
   }
 }
 function connectWS(){
@@ -1378,7 +1422,7 @@ function connectWS(){
         transmit('inbox',{});
         changeView(state.activeChat);
         if(tries||state.activeChat)syncChats();
-        tries=0;pollPresence();
+        tries=0;pollPresence(true);
       }else if(packet.startsWith('MESSAGE')){
         const msg=JSON.parse(packet.slice(packet.indexOf('\n\n')+2));
         if(head.split('\n').includes('subscription:sub-4')){
@@ -1406,64 +1450,146 @@ function connectWS(){
     clearTimeout(reconnectTimer);
     if(authRejected||event.code===1008)await tryRefresh();
     if(socket!==ws||!state.me)return;
-    reconnectTimer=setTimeout(connectWS,Math.min(30000,1500*2**Math.min(5,tries++)));
+    if(!tries&&!document.hidden&&navigator.onLine)syncChats();
+    reconnectTimer=setTimeout(connectWS,Math.min(15000,350*2**Math.min(6,tries++)));
   };
 }
-setInterval(()=>{if(!state.wsConnected)syncChats()},5000);
+setInterval(()=>{if(!state.wsConnected&&navigator.onLine)syncChats()},2500);
 document.addEventListener('visibilitychange',()=>{
   if(!state.me)return;
   changeView(state.activeChat);
   if(!document.hidden){connectWS();syncChats();scheduleRead();pollPresence()}
 });
 window.addEventListener('online',()=>{if(state.me){connectWS();syncChats();pollPresence()}});
-// Keep a retry key with an unconfirmed send. A repeated request uses the same key
-// so a response lost after commit does not send the message twice.
-const pendingSends=new Map();
-async function sendBody(content,receiver,reply=null){
-  if(!content||!receiver)return false;
-  const signature=JSON.stringify([state.me,receiver,content,reply?.id||null]);
-  let clientMessageId=pendingSends.get(signature);
-  if(!clientMessageId){
-    clientMessageId=crypto.randomUUID();
-    pendingSends.set(signature,clientMessageId);
+// Keep in-flight messages separate from saved history. They have no server id
+// or ticks, so they cannot be read, quoted, edited or unsent prematurely.
+function paintOutbox(scroll=false){
+  const user=state.activeChat;
+  if(!user)return;
+  const filter=by('findText').value.trim().toLowerCase();
+  let pending=false;
+  for(const item of pendingSends.values()){
+    const {payload,failed}=item;
+    if(item.sender!==state.me||payload.receiver!==user||!payload.content.toLowerCase().includes(filter))continue;
+    pending=true;
+    if(!item.row){
+      const row=document.createElement('div');
+      row.className='msg-row out pending-row';
+      const bubble=document.createElement('div');
+      bubble.className='bubble';
+      if(item.reply){
+        const quote=document.createElement('span');
+        quote.className='quote';quote.innerHTML=quoteMarkup(item.reply);bubble.append(quote);
+      }
+      const text=document.createElement('span');text.className='text';text.dir='auto';
+      text.textContent=payload.content;bubble.append(text);
+      const note=document.createElement('span');
+      note.className='meta';note.setAttribute('role','status');bubble.append(note);
+      if(failed){
+        note.textContent='Not confirmed';
+        for(const label of ['Retry','Dismiss']){
+          const button=document.createElement('button');button.type='button';button.textContent=label;
+          button.onclick=()=>{
+            if(!item.failed)return;
+            if(label==='Retry')queueSend(item);
+            else{removePending(item);if(!rows.size)renderMessages()}
+          };
+          note.append(button);
+        }
+      }else{
+        note.setAttribute('aria-label','Sending');
+        note.innerHTML='<svg aria-hidden="true" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><path d="M10 5v5l3 2"/></svg>';
+      }
+      row.append(bubble);item.row=row;
+    }
+    if(item.row.parentElement!==thread)thread.append(item.row);
   }
-  try{
-    const payload={receiver,content,replyToId:reply?.id||null,clientMessageId};
-    // REST returns the persisted message. A socket frame alone is not an acknowledgement.
-    const res=await api('/messages',{method:'POST',body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
-    if(!res.ok){
-      if(res.status>=400&&res.status<500&&res.status!==408&&res.status!==429)pendingSends.delete(signature);
-      throw Error('Message send was rejected.');
-    }
-    const saved=await res.json();
-    if(!saved?.id || saved.sender!==state.me || saved.receiver!==receiver)throw Error('No send confirmation.');
-    pendingSends.delete(signature);
-    try{messageArrived(saved)}catch{syncChats()}
+  if(pending&&!rows.size)thread.querySelector('.rp-empty')?.remove();
+  if(scroll)thread.scrollTop=thread.scrollHeight;
+}
+const pendingSends=new Map();
+const retryDrafts=new Map(),sendingTo=new Map();
+function removePending(item){
+  pendingSends.delete(item.payload.clientMessageId);
+  item.row?.remove();item.row=null;
+}
+function confirmPending(msg){
+  if(msg.sender!==state.me||!msg.clientMessageId)return false;
+  const item=pendingSends.get(msg.clientMessageId);
+  if(item&&item.sender===msg.sender&&item.payload.receiver===msg.receiver){
+    removePending(item);
+    item.confirm?.();
     return true;
-  }catch{
-    // A private queue echo can confirm the same committed request if its HTTP reply was lost.
-    if(state.messages[receiver]?.some(m=>m.sender===state.me&&m.clientMessageId===clientMessageId)){
-      pendingSends.delete(signature);return true;
-    }
-    toast('Message not confirmed. Your draft is kept; tap Send to retry.','error');return false;
+  }
+  return false;
+}
+async function postText(item){
+  const {sender,payload}=item;
+  if(state.me!==sender)throw Error('Account changed.');
+  const res=await api('/messages',{method:'POST',body:JSON.stringify(payload),signal:AbortSignal.timeout(12000)});
+  if(!res.ok)throw Error('Message send was rejected.');
+  const saved=await res.json();
+  if(!saved?.id||saved.sender!==sender||saved.receiver!==payload.receiver||saved.clientMessageId!==payload.clientMessageId)throw Error('No send confirmation.');
+  if(state.me===sender){
+    try{messageArrived(saved)}catch{syncChats()}
   }
 }
-async function sendCurrentMessage(){
+async function deliverPending(item){
+  const {sender,payload,reply,draft}=item;
+  const {receiver,clientMessageId}=payload;
+  if(!pendingSends.has(clientMessageId))return;
+  if(state.me!==sender){removePending(item);return}
+  try{
+    // A socket echo is also a durable acknowledgement. Release the next
+    // message immediately even when the HTTP response is delayed or lost.
+    const echo=new Promise(resolve=>{item.confirm=resolve});
+    await Promise.race([postText(item),echo]);
+    removePending(item);
+  }catch{
+    if(!pendingSends.has(clientMessageId)||state.me!==sender)return;
+    if(state.messages[receiver]?.some(m=>m.sender===sender&&m.clientMessageId===clientMessageId)){
+      removePending(item);return;
+    }
+    item.row?.remove();item.row=null;
+    if(state.activeChat===receiver&&!msgInput.value&&!editing&&!state.reply&&!item.failed){
+      removePending(item);
+      retryDrafts.set(receiver,item);
+      msgInput.value=draft;
+      if(reply)chooseReply(reply,false);
+      resizeComposer();
+      if(!state.messages[receiver]?.length)renderMessages();
+      toast('Not confirmed. Your draft is ready to retry.','error');
+    }else{
+      item.failed=true;paintOutbox();
+      toast('Message not confirmed. Tap Retry in the chat.','error');
+    }
+  }finally{item.confirm=null}
+}
+function queueSend(item){
+  const {receiver,clientMessageId}=item.payload;
+  item.row?.remove();item.row=null;
+  item.failed=false;
+  pendingSends.set(clientMessageId,item);
+  // Preserve the order of rapid taps without blocking the input or other chats.
+  const prev=sendingTo.get(receiver);
+  const next=prev?prev.then(()=>deliverPending(item)):deliverPending(item);
+  sendingTo.set(receiver,next);
+  paintOutbox(true);
+  return next.finally(()=>{if(sendingTo.get(receiver)===next)sendingTo.delete(receiver)});
+}
+function sendCurrentMessage(){
   if(editing)return saveEdit();
   if(by('voiceBtn').classList.contains('recording'))return;
-  const message=msgInput.value,receiver=state.activeChat;
-  if(!message.trim()||sendBtn.disabled)return;
-  sendBtn.disabled=true;
-  const reply=state.reply;
-  try{
-    if(await sendBody(message.trim(),receiver,reply)&&msgInput.value===message&&receiver===state.activeChat){
-      if(state.reply===reply)chooseReply(null,false);
-      msgInput.value='';resizeComposer();hideExtras();
-    }
-  }finally{
-    sendBtn.disabled=false;
-    if(state.activeChat===receiver)msgInput.focus({preventScroll:true});
-  }
+  const draft=msgInput.value,content=draft.trim(),receiver=state.activeChat,reply=state.reply;
+  if(!state.me||!receiver||!content||sendBtn.disabled)return;
+  const replyToId=reply?.id||null,old=retryDrafts.get(receiver);
+  const key=old?.sender===state.me&&old.payload.content===content&&old.payload.replyToId===replyToId?
+    old.payload.clientMessageId:crypto.randomUUID();
+  retryDrafts.delete(receiver);
+  msgInput.value='';
+  if(reply)chooseReply(null,false);
+  resizeComposer();hideExtras();msgInput.focus({preventScroll:true});
+  return queueSend({sender:state.me,draft,reply,payload:{receiver,content,replyToId,clientMessageId:key}});
 }
 msgInput.addEventListener('input',()=>{
   if(state.activeChat&&Date.now()-lastTyped>1100){transmit('typing',{receiver:state.activeChat});lastTyped=Date.now()}
