@@ -1,7 +1,9 @@
+import { push } from "../src/bell.ts";
+import { base64url } from "jose";
 import { env, exports } from "cloudflare:workers";
 import { applyD1Migrations, reset } from "cloudflare:test";
 import type { D1Migration } from "cloudflare:test";
-import { expect, it, beforeEach } from "vite-plus/test";
+import { vi, expect, it, beforeEach } from "vite-plus/test";
 import { allowed } from "../src/bell.ts";
 
 declare global {
@@ -336,3 +338,71 @@ it("accepts a supported device subscription and removes it on logout without sen
 	await api("/auth/session/logout", "POST", {}, "", a.cookie);
 	expect(await env.DB.prepare("SELECT count(*) n FROM bell_subscription").first("n")).toBe(0);
 });
+for (const [platform, url] of [
+	["android", "https://fcm.googleapis.com/fcm/send/synthetic"],
+	["apple", "https://web.push.apple.com/synthetic"],
+]) {
+	it(
+		"prepares encrypted offline bell for " + platform + " and cleans expired devices",
+		async () => {
+			await signIn("Alpha");
+			const b = await signIn("Bravo");
+			const key = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
+				"deriveBits",
+			]);
+			if (!("publicKey" in key)) {
+				throw new Error("Missing test key pair");
+			}
+			const raw = await crypto.subtle.exportKey("raw", key.publicKey);
+			if (!("byteLength" in raw)) {
+				throw new Error("Expected raw public key bytes");
+			}
+			const p256dh = base64url.encode(new Uint8Array(raw));
+			const data = {
+				endpoint: url,
+				keys: { p256dh, auth: base64url.encode(crypto.getRandomValues(new Uint8Array(16))) },
+			};
+			expect((await api("/bell/push", "POST", data, b.token)).status).toBe(204);
+			expect(
+				(await api("/messages", "POST", { receiver: "Alpha", content: "sample" }, b.token)).status,
+			).toBe(200);
+			const sent: Array<{
+				url: string;
+				method: string;
+				headers: Headers;
+				size: number;
+				redirect: string;
+			}> = [];
+			const mock = async (input: Request | URL | string, init?: RequestInit) => {
+				const req = new Request(input, init);
+				const size = (await req.arrayBuffer()).byteLength;
+				sent.push({
+					url: req.url,
+					method: req.method,
+					headers: new Headers(req.headers),
+					size,
+					redirect: req.redirect,
+				});
+				return new Response(null, { status: sent.length === 1 ? 201 : 410 });
+			};
+			vi.stubGlobal("fetch", mock);
+			try {
+				await exports.Inbox.getByName("Bravo").ring("Alpha", "Bravo");
+				await expect.poll(() => sent.length, { timeout: 2300 }).toBe(1);
+				const r = sent[0];
+				expect(r.url).toBe(url);
+				expect(r.method).toBe("POST");
+				expect(r.headers.get("Authorization")).toMatch(/^vapid /i);
+				expect(r.headers.get("Content-Encoding")).toBe("aes128gcm");
+				expect(r.headers.get("TTL")).toBe("15");
+				expect(r.size).toBeGreaterThan(86);
+				expect(r.redirect).toBe("manual");
+				await push(env, "Bravo");
+				expect(sent.length).toBe(2);
+				expect(await env.DB.prepare("SELECT count(*) n FROM bell_subscription").first("n")).toBe(0);
+			} finally {
+				vi.unstubAllGlobals();
+			}
+		},
+	);
+}

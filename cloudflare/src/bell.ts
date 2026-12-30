@@ -123,7 +123,7 @@ export async function push(e: Env, user: string) {
 	const response = await fetch(row.endpoint, {
 		...prepared,
 		body: new Uint8Array(prepared.body),
-		redirect: "error",
+		redirect: "manual",
 		signal: AbortSignal.timeout(8000),
 	});
 	if (response.status === 404 || response.status === 410) {
