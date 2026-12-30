@@ -79,3 +79,23 @@ test('a queued send does not cross an account boundary',async()=>{
   h.state.me=null;release();await Promise.all([first,next]);
   assert.equal(h.calls.length,1);assert.equal(h.pending().length,0);
 });
+test('an acknowledged socket burst sends immediately without HTTP requests',async()=>{
+  const h=harness(()=>{throw Error('unexpected HTTP')});
+  Object.assign(h.state,{wsConnected:true,socketAck:true});
+  const frames=[];
+  Object.assign(h.ctx,{setTimeout,clearTimeout,transmit:(route,msg)=>{assert.equal(route,'private-message');frames.push(msg);return true}});
+  const first=h.send();h.msgInput.value='next';const next=h.send();
+  assert.equal(frames.length,2);
+  for(const payload of frames)assert.equal(h.ctx.confirmPending(committed(payload)),true);
+  await Promise.all([first,next]);
+  assert.equal(h.calls.length,0);assert.equal(h.pending().length,0);
+});
+test('socket loss falls back once with the original id',async()=>{
+  const h=harness(payload=>ok(committed(payload)));
+  Object.assign(h.state,{wsConnected:true,socketAck:true});
+  let frame;
+  Object.assign(h.ctx,{setTimeout,clearTimeout,transmit:(_,msg)=>{frame=msg;return true}});
+  const send=h.send();h.pending()[0].wake();await send;
+  assert.equal(h.calls.length,1);assert.equal(h.calls[0].clientMessageId,frame.clientMessageId);
+  assert.equal(h.pending().length,0);
+});

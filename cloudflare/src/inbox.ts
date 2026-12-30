@@ -394,7 +394,7 @@ export class Inbox extends DurableObject<Env> {
 				a.deadline = s.until;
 				ws.serializeAttachment(a);
 				await this.arm();
-				ws.send("CONNECTED\nversion:1.2\nheart-beat:0,0\n\n\0");
+				ws.send("CONNECTED\nversion:1.2\nx-connect-ack:1\nheart-beat:0,0\n\n\0");
 				continue;
 			}
 			check(a.session && a.session.until > Date.now());
@@ -417,7 +417,7 @@ export class Inbox extends DurableObject<Env> {
 			check(record(obj));
 			if (route === "/app/private-message") {
 				// send() verifies the current session in the same statement as the write.
-				await send(this.env, a.session, obj, this.ctx);
+				await send(this.env, a.session, obj, this.ctx, (saved) => this.publish("messages", saved));
 			} else {
 				check(await valid(this.env, a.session));
 				await this.action(ws, a, route.slice(5), obj);

@@ -663,3 +663,82 @@ it("keeps a user online when a second tab is still visible", async () => {
 		a2.close();
 	}
 });
+
+it("pages recent history and returns only the affected chat's changes across edits, receipts and removal", async () => {
+	const a = await signIn("Alpha"),
+		b = await signIn("Bravo"),
+		c = await signIn("Charlie");
+	const sync = async (query: { cursor?: number; beforeId?: number } = {}, token = a.token) => {
+		const r = await api("/messages/sync", "POST", { receiver: "Bravo", ...query }, token);
+		expect(r.status).toBe(200);
+		return r.json<{ cursor: number; messages: Array<Msg>; more: boolean; reset?: boolean }>();
+	};
+	await env.DB.prepare(`WITH RECURSIVE nums(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<212)
+ INSERT INTO message(sender,receiver,content,timestamp,status)
+ SELECT 'Alpha','Bravo','line'||n,?,'SENT' FROM nums`)
+		.bind(new Date().toISOString())
+		.run();
+	const first = await sync();
+	expect(first.messages).toHaveLength(60);
+	expect(first.more).toBe(true);
+	expect(first.messages[0].content).toBe("line153");
+	const earlier = await sync({ beforeId: first.messages[0].id });
+	expect(earlier.messages).toHaveLength(152);
+	expect(earlier.more).toBe(false);
+	const latest = first.messages.at(-1);
+	if (!latest) {
+		throw Error("latest");
+	}
+	expect((await sync({ cursor: first.cursor })).messages).toEqual([]);
+	await api("/messages", "POST", { receiver: "Bravo", content: "private" }, c.token);
+	expect((await sync({ cursor: first.cursor })).messages).toEqual([]);
+	await api("/messages/" + latest.id, "PUT", { content: "changed" }, a.token);
+	const edited = await sync({ cursor: first.cursor });
+	expect(edited.messages).toMatchObject([{ content: "changed", id: latest.id }]);
+	await api("/messages/read", "POST", { sender: "Alpha", throughId: latest.id }, b.token);
+	expect((await sync({ cursor: edited.cursor })).reset).toBe(true);
+	const seen = await sync();
+	expect(seen.messages[0].status).toBe("READ");
+	await api("/messages/" + latest.id, "DELETE", undefined, a.token);
+	expect((await sync({ cursor: seen.cursor })).reset).toBe(true);
+	const snap = await sync();
+	expect(snap.messages.some((m) => m.id === latest.id)).toBe(false);
+	expect((await sync({ cursor: snap.cursor })).messages).toEqual([]);
+	expect(
+		(await api("/messages/sync", "POST", { receiver: "Bravo", cursor: -1 }, a.token)).status,
+	).toBe(400);
+	await api("/auth/session/logout", "POST", {}, "", a.cookie);
+	expect((await api("/messages/sync", "POST", { receiver: "Bravo" }, a.token)).status).toBe(401);
+});
+it("confirms socket replays once per request and does not resend to the receiver", async () => {
+	const a = await signIn("Alpha"),
+		b = await signIn("Bravo");
+	const alice = await subscribe("Alpha", a.token),
+		bob = await subscribe("Bravo", b.token);
+	try {
+		const key = crypto.randomUUID(),
+			payload = { receiver: "Bravo", content: "ordered", clientMessageId: key };
+		let count = 0;
+		bob.addEventListener("message", (e) => {
+			if (typeof e.data === "string" && e.data.includes(key)) {
+				count++;
+			}
+		});
+		const receive = waitMessage(bob, key),
+			sent = waitMessage(alice, key);
+		emit(alice, "private-message", payload);
+		await Promise.all([receive, sent]);
+		const ack = waitMessage(alice, key);
+		emit(alice, "private-message", payload);
+		await ack;
+		await api("/messages", "POST", payload, a.token);
+		const data = await (
+			await api("/messages/sync", "POST", { receiver: "Alpha" }, b.token)
+		).json<{ messages: Array<Msg> }>();
+		expect(data.messages.length).toBe(1);
+		expect(count).toBe(1);
+	} finally {
+		alice.close();
+		bob.close();
+	}
+});

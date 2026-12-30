@@ -50,6 +50,8 @@ export type Data = {
 	replyToId?: unknown;
 	clientMessageId?: unknown;
 	throughId?: unknown;
+	cursor?: unknown;
+	beforeId?: unknown;
 	peer?: unknown;
 	displayName?: unknown;
 	showLastSeen?: unknown;

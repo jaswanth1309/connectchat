@@ -44,7 +44,7 @@ function key(e: Env) {
 	check(bytes.length >= 64, 503, "Session signing not configured");
 	return bytes;
 }
-// Only the atomic text INSERT in chat.ts may use verified claims without a separate
+// Only the atomic send and sync operations in chat.ts may use verified claims without a separate
 // session read. All other endpoints must use authorized().
 export async function verifyAccess(env: Env, authorization: string | null): Promise<Session> {
 	check(
@@ -166,7 +166,13 @@ export async function auth(req: Request, env: Env, path: string): Promise<Respon
 			headers.set("Set-Cookie", cookie(raw, secure));
 		}
 		return Response.json(
-			web ? { me: row.username, accessToken } : { accessToken, refreshToken: raw },
+			web
+				? {
+						me: row.username,
+						accessToken,
+						cacheKey: await digest("connectchat:tab-cache:v1:" + raw),
+					}
+				: { accessToken, refreshToken: raw },
 			{ headers },
 		);
 	};

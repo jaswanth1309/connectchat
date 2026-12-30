@@ -241,6 +241,7 @@ function saveSession(){
   }
 }
 function leaveAccount(){
+  tabKey=null;clearTabCache();threadWindows.clear();state.messages=Object.create(null);
   setBells(false);
   if(!state.guest)localStorage.removeItem(rememberedKey);
   state.me=null;state.accessToken=null;state.refreshToken=null;
@@ -249,7 +250,7 @@ function leaveAccount(){
   location.replace('/auth');
 }
 window.addEventListener('storage',e=>{
-  if(e.key===rememberedKey && state.me && !state.guest && e.newValue!==e.oldValue)location.reload();
+  if(e.key===rememberedKey && state.me && !state.guest && e.newValue!==e.oldValue){clearTabCache();location.reload()}
 });
 let refreshRetry;
 async function refreshSession(){
@@ -263,7 +264,7 @@ async function refreshSession(){
     if(!state.me||!data.accessToken)return false;
     if(data.me&&data.me!==state.me){location.reload();return false}
     const previousToken=state.accessToken;
-    state.accessToken=data.accessToken;
+    unlockTab(data.cacheKey);state.accessToken=data.accessToken;
     // A new credential needs a new authenticated socket, not the old session.
     if(previousToken!==state.accessToken && (socket?.readyState===WebSocket.OPEN || socket?.readyState===WebSocket.CONNECTING))socket.close(1000,'Session refreshed');
     if(state.guest)state.refreshToken=data.refreshToken;
@@ -356,7 +357,7 @@ async function authenticate(guest=false){
     if(!res.ok)throw Error('Could not sign in. Check your username and password.');
     const data=await res.json();
     if(!data.accessToken || (guest&&!data.refreshToken))throw Error('No session returned. Please retry.');
-    state.guest=guest;state.me=username;state.accessToken=data.accessToken;state.refreshToken=data.refreshToken||null;
+    clearTabCache();unlockTab(data.cacheKey);state.guest=guest;state.me=username;state.accessToken=data.accessToken;state.refreshToken=data.refreshToken||null;
     if(!guest)localStorage.setItem(rememberedKey,randomHex(8));
     by('authPassword').value='';
     enterApp();
@@ -383,11 +384,11 @@ async function boot(){
       if(res.ok){
         const data=await res.json();
         if(!data.me||!data.accessToken)throw Error();
-        progress.remove();state.me=data.me;state.accessToken=data.accessToken;enterApp();return;
+        progress.remove();unlockTab(data.cacheKey);state.me=data.me;state.accessToken=data.accessToken;enterApp();return;
       }
       if(res.status!==401)throw Error();
       sessionStorage.removeItem(sessionKey);localStorage.removeItem(rememberedKey);
-      progress.remove();
+      clearTabCache();progress.remove();
     }catch{
       progress.textContent='Connection interrupted. Retrying…';
       setTimeout(()=>{progress.remove();boot()},4500);return;
@@ -519,16 +520,8 @@ async function openChat(username, fromHistory=false){
   if(state.messages[username]?.length)renderMessages({goToEnd:true});
   else{thread.innerHTML=skeletonMessages();paintOutbox(true)}
   pollPresence();
-  const version=revision;
   try{
-    const res = await api('/messages/history?receiver='+encodeURIComponent(username));
-    if(!res.ok) throw new Error('Could not load message history.');
-    const msgs = await res.json();
-    if(state.activeChat!==username)return;
-    if(version!==revision){syncChats();return}
-    if(displayedUser===username&&threadMatches(username,msgs))return;
-    mergeHistory(username,msgs);
-    refreshTranscript(username);
+    await syncThread(username);
   }catch(e){
     if(state.activeChat!==username)return;
     if(state.messages[username]?.length){toast('Unable to sync. Showing saved chats.');return}
@@ -710,6 +703,7 @@ function applyChange(change){
   const m=history.find(item=>item.id===id);
   if(removedIds.has(id)||(!removed&&m?.editedAt&&m.editedAt>=editedAt))return;
   revision++;
+  clearTabCache();
   if(removed||change.expired){
     const mediaId=mediaPattern.exec(m?.content||'')?.[1];
     if(mediaId&&by('mediaBox').dataset.mediaId===mediaId){
@@ -757,22 +751,147 @@ function threadMatches(user,messages){
       &&fresh.replyToId===m.replyToId&&fresh.timestamp===m.timestamp;
   });
 }
+// Persist at most one encrypted tail in this tab. A restored session supplies
+// the key in memory and the server validates the cursor before reusing it.
+const threadWindows=new Map(),loadingThreads=new Map(),pagingThreads=new Map();
+const tabSlot='cc-thread-v1';
+let tabKey=null,tabWrite=0;
+function clearTabCache(){
+  tabWrite++;
+  try{sessionStorage.removeItem(tabSlot)}catch{}
+}
+function unlockTab(secret){
+  if(!/^[a-f0-9]{64}$/.test(secret||'')||!crypto.subtle){
+    tabKey=null;clearTabCache();return;
+  }
+  const raw=Uint8Array.from(secret.match(/../g),n=>parseInt(n,16));
+  tabKey=crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt']).catch(()=>null);
+}
+function cacheBinding(user,iv){
+  return {name:'AES-GCM',iv,additionalData:new TextEncoder().encode(JSON.stringify([state.me,user]))};
+}
+async function saveTab(user){
+  const cache=threadWindows.get(user),list=state.messages[user];
+  if(!tabKey||!cache||!list||state.activeChat!==user)return;
+  const write=++tabWrite;
+  const message=JSON.stringify({at:Date.now(),cursor:cache.cursor,more:cache.more||list.length>60,messages:list.slice(-60)});
+  try{
+    const key=await tabKey;
+    if(!key||write!==tabWrite)return;
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const bytes=new Uint8Array(await crypto.subtle.encrypt(cacheBinding(user,iv),key,new TextEncoder().encode(message)));
+    let raw=String.fromCharCode(...iv);
+    for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    if(write===tabWrite&&user===state.activeChat)sessionStorage.setItem(tabSlot,btoa(raw));
+  }catch{}
+}
+async function restoreTab(user){
+  if(!tabKey)return null;
+  try{
+    const text=sessionStorage.getItem(tabSlot);
+    if(!text)return null;
+    const raw=Uint8Array.from(atob(text),c=>c.charCodeAt(0));
+    const bytes=await crypto.subtle.decrypt(cacheBinding(user,raw.slice(0,12)),await tabKey,raw.slice(12));
+    const saved=JSON.parse(new TextDecoder().decode(bytes));
+    if(Date.now()-saved.at<900000&&Number.isSafeInteger(saved.cursor)&&Array.isArray(saved.messages))return saved;
+    clearTabCache();
+  }catch{}
+  return null;
+}
+async function requestThread(user,options={}){
+  const r=await api('/messages/sync',{method:'POST',body:JSON.stringify({receiver:user,...options}),signal:AbortSignal.timeout(12000)});
+  if(!r.ok)throw Error('Could not load messages.');
+  return r.json();
+}
+function messageOrder(x,y){
+  const t=Date.parse(x.timestamp)-Date.parse(y.timestamp);
+  return t||x.id-y.id;
+}
+function mergeDelta(base,changes,more){
+  if(!changes.length)return base;
+  const next=new Map(base.map(m=>[m.id,m]));
+  for(const m of changes){
+    if(removedIds.has(m.id))continue;
+    if(more&&base.length&&!next.has(m.id)&&messageOrder(m,base[0])<0)continue;
+    next.set(m.id,m);
+  }
+  return [...next.values()].sort(messageOrder);
+}
+async function syncThread(user){
+  if(loadingThreads.has(user))return loadingThreads.get(user);
+  const owner=state.me,version=revision;
+  const task=(async()=>{
+    const windowState=threadWindows.get(user);
+    const saved=windowState||await restoreTab(user);
+    if(owner!==state.me||user!==state.activeChat)return;
+    let batch=await requestThread(user,saved?{cursor:saved.cursor}:{});
+    let delta=!!saved;
+    if(batch.reset){batch=await requestThread(user);delta=false}
+    if(owner!==state.me||user!==state.activeChat)return;
+    if(version!==revision){setTimeout(syncChats,0);return}
+    const base=windowState?state.messages[user]:saved?.messages;
+    const more=delta?saved.more:batch.more;
+    const list=delta?mergeDelta(base,batch.messages,more):batch.messages;
+    if(!Array.isArray(list)||!Number.isSafeInteger(batch.cursor))throw Error('Missing chat snapshot.');
+    threadWindows.set(user,{cursor:batch.cursor,more});
+    const same=list===state.messages[user]||threadMatches(user,list);
+    if(!same||displayedUser!==user){
+      mergeHistory(user,list);
+      refreshTranscript(user);
+    }
+    if(!same||!delta||saved.cursor!==batch.cursor)saveTab(user);
+    // Recover referenced older quotes without pulling unrelated history on every open.
+    if(more&&list.some(m=>m.replyToId&&m.replyToId<list[0].id))loadOlder(user,'quotes');
+  })();
+  loadingThreads.set(user,task);
+  try{await task}finally{loadingThreads.delete(user)}
+}
+async function loadOlder(user,mode='page'){
+  if(!user||user!==state.activeChat)return;
+  const current=pagingThreads.get(user);
+  if(current){
+    if(mode==='all'){await current;if(threadWindows.get(user)?.more)return loadOlder(user,'all')}
+    return;
+  }
+  const owner=state.me;
+  const task=(async()=>{
+    while(threadWindows.get(user)?.more&&state.activeChat===user&&state.me===owner){
+      const base=state.messages[user],anchor=base?.[0];
+      if(!anchor)break;
+      const page=await requestThread(user,{beforeId:anchor.id});
+      if(user!==state.activeChat||owner!==state.me||anchor.id!==state.messages[user]?.[0]?.id)break;
+      const windowState=threadWindows.get(user);
+      const list=state.messages[user],ids=new Set(list.map(m=>m.id));
+      const extra=page.messages.filter(m=>!removedIds.has(m.id)&&!ids.has(m.id));
+      windowState.more=page.more&&extra.length>0;
+      if(!extra.length){if(page.cursor!==windowState.cursor)syncChats();break}
+      const oldHeight=thread.scrollHeight,top=thread.scrollTop;
+      mergeHistory(user,[...extra,...list]);
+      if(!lastFilter){
+        renderMessages();
+        thread.scrollTop=top+thread.scrollHeight-oldHeight;
+      }else refreshTranscript(user);
+      if(page.cursor!==windowState.cursor)syncChats();
+      if(mode==='page'||(mode==='quotes'&&!list.some(m=>m.replyToId&&m.replyToId<extra[0].id)))break;
+    }
+  })();
+  pagingThreads.set(user,task);
+  try{await task}catch{if(user===state.activeChat)toast('Could not load older messages. Scroll up to retry.','error')}
+  finally{pagingThreads.delete(user)}
+}
+
 async function syncChats(){
   if(!state.me||document.hidden)return;
   if(syncing){resync=true;return}
   syncing=true;
   const version=revision,user=state.activeChat;
   try{
-    const [chats,messages]=await Promise.all([
+    const [chats]=await Promise.all([
       api('/conversations').then(r=>r.ok?r.json():null),
-      user?api('/messages/history?receiver='+encodeURIComponent(user)).then(r=>r.ok?r.json():null).catch(()=>null):null
+      user?syncThread(user).catch(()=>null):null
     ]);
     if(version!==revision){resync=true;return}
     if(chats){state.conversations=chats;rememberConversationNames(chats);renderChatList()}
-    if(!user||!messages)return;
-    if(user===state.activeChat&&!threadMatches(user,messages)){
-      mergeHistory(user,messages);refreshTranscript(user);
-    }
   }catch{}finally{
     syncing=false;
     if(resync){resync=false;queueMicrotask(syncChats)}
@@ -790,7 +909,10 @@ function chooseReply(m,focus=true){
   if(focus)msgInput.focus({preventScroll:true});
   if(stick)thread.scrollTop=thread.scrollHeight;
 }
-function jumpTo(id){
+async function jumpTo(id){
+  const user=state.activeChat;
+  if(!rows.has(Number(id))&&threadWindows.get(user)?.more)await loadOlder(user,'all');
+  if(user!==state.activeChat)return;
   if(by('findText').value){by('findText').value='';renderMessages()}
   const row=rows.get(Number(id));
   if(!row)return;
@@ -890,7 +1012,10 @@ thread.addEventListener('keydown',e=>{
   }
 });
 
-thread.addEventListener('scroll',scheduleRead,{passive:true});
+thread.addEventListener('scroll',()=>{
+  scheduleRead();
+  if(thread.scrollTop<140&&!lastFilter&&thread.scrollHeight>thread.clientHeight)loadOlder(state.activeChat);
+},{passive:true});
 function scheduleRead(){
   if(readFrame)return;
   readFrame=requestAnimationFrame(()=>{
@@ -1435,7 +1560,8 @@ function applyReceipt(receipt){
   }
 }
 function connectWS(){
-  if(!state.me||socket?.readyState===WebSocket.CONNECTING||socket?.readyState===WebSocket.OPEN)return;
+  if(!state.me||!navigator.onLine||socket?.readyState===WebSocket.CONNECTING||socket?.readyState===WebSocket.OPEN)return;
+  clearTimeout(reconnectTimer);
   const url=new URL(API_BASE);
   socket=new WebSocket(API_BASE.replace(/^http/,'ws')+'/ws-native',['v12.stomp']);
   let buffer='',authRejected=false;
@@ -1449,7 +1575,7 @@ function connectWS(){
       const packet=buffer.slice(0,end).replace(/\r/g,'').trimStart();buffer=buffer.slice(end+1);
       const head=packet.slice(0,packet.indexOf('\n\n'));
       if(packet.startsWith('CONNECTED')){
-        clearTimeout(deadline);state.wsConnected=true;
+        clearTimeout(deadline);state.wsConnected=true;state.socketAck=head.includes('x-connect-ack:1');
         ['messages','read-receipts','typing','viewing','bell','message-changes'].forEach((name,i)=>frame('SUBSCRIBE',{id:'sub-'+i,destination:'/user/queue/'+name,ack:'auto'}));
         by('connBanner').classList.remove('shown');
         one('.who .status').textContent='Online';
@@ -1481,7 +1607,9 @@ function connectWS(){
   ws.onclose=async event=>{
     clearTimeout(deadline);if(socket!==ws)return;
     bellButton.disabled=true;
-    state.wsConnected=false;setHere(false);if(!state.me)return;
+    state.wsConnected=false;state.socketAck=false;
+    for(const item of pendingSends.values())item.wake?.();
+    setHere(false);if(!state.me)return;
     by('connBanner').classList.add('shown');one('.who .status').textContent='Reconnecting';
     clearTimeout(reconnectTimer);
     if(authRejected||event.code===1008)await tryRefresh();
@@ -1496,7 +1624,13 @@ document.addEventListener('visibilitychange',()=>{
   changeView(state.activeChat);
   if(!document.hidden){connectWS();syncChats();scheduleRead();pollPresence()}
 });
-window.addEventListener('online',()=>{if(state.me){connectWS();syncChats();pollPresence()}});
+window.addEventListener('offline',()=>{
+  clearTimeout(reconnectTimer);
+  state.wsConnected=false;state.socketAck=false;
+  if(state.me){setHere(false);by('connBanner').classList.add('shown');one('.who .status').textContent='Reconnecting'}
+  socket?.close();
+});
+window.addEventListener('online',()=>{if(state.me){tries=0;connectWS();syncChats();pollPresence()}});
 // Keep in-flight messages separate from saved history. They have no server id
 // or ticks, so they cannot be read, quoted, edited or unsent prematurely.
 function paintOutbox(scroll=false){
@@ -1570,6 +1704,8 @@ async function postText(item){
     try{messageArrived(saved)}catch{syncChats()}
   }
 }
+// The server serializes STOMP writes per socket. Lost acknowledgements use
+// the same UUID on HTTP, including after a reconnect or an interrupted tab.
 async function deliverPending(item){
   const {sender,payload,reply,draft}=item;
   const {receiver,clientMessageId}=payload;
@@ -1579,7 +1715,25 @@ async function deliverPending(item){
     // A socket echo is also a durable acknowledgement. Release the next
     // message immediately even when the HTTP response is delayed or lost.
     const echo=new Promise(resolve=>{item.confirm=resolve});
-    await Promise.race([postText(item),echo]);
+    let sent=false;
+    if(state.socketAck&&state.wsConnected&&!sendingTo.has(receiver)){
+      try{sent=transmit('private-message',payload)}catch{}
+    }
+    if(sent){
+      const timeout=new Promise(resolve=>{
+        item.wake=resolve;
+        item.timer=setTimeout(resolve,1800);
+      });
+      await Promise.race([echo,timeout]);
+      clearTimeout(item.timer);item.wake=null;
+    }
+    if(pendingSends.has(clientMessageId)){
+      const prev=sendingTo.get(receiver);
+      const attempt=()=>pendingSends.has(clientMessageId)&&state.me===sender?Promise.race([postText(item),echo]):Promise.resolve();
+      const task=prev?prev.then(attempt,attempt):attempt();
+      sendingTo.set(receiver,task);
+      try{await task}finally{if(sendingTo.get(receiver)===task)sendingTo.delete(receiver)}
+    }
     removePending(item);
   }catch{
     if(!pendingSends.has(clientMessageId)||state.me!==sender)return;
@@ -1606,12 +1760,9 @@ function queueSend(item){
   item.row?.remove();item.row=null;
   item.failed=false;
   pendingSends.set(clientMessageId,item);
-  // Preserve the order of rapid taps without blocking the input or other chats.
-  const prev=sendingTo.get(receiver);
-  const next=prev?prev.then(()=>deliverPending(item)):deliverPending(item);
-  sendingTo.set(receiver,next);
+  const task=deliverPending(item);
   paintOutbox(true);
-  return next.finally(()=>{if(sendingTo.get(receiver)===next)sendingTo.delete(receiver)});
+  return task;
 }
 function sendCurrentMessage(){
   if(editing)return saveEdit();
@@ -1633,7 +1784,7 @@ msgInput.addEventListener('input',()=>{
 by('findChat').onclick=()=>{
   const el=by('inlineSearch');el.hidden=!el.hidden;by('findText').value='';renderMessages();
   by('findChat').setAttribute('aria-expanded',String(!el.hidden));
-  if(!el.hidden)by('findText').focus();
+  if(!el.hidden){by('findText').focus();loadOlder(state.activeChat,'all')}
 };
 by('findText').oninput=renderMessages;
 by('emojiBtn').onclick=()=>{by('plusMenu').hidden=true;by('emojiMenu').hidden=false};
@@ -1807,7 +1958,7 @@ by('unreadFilter').onclick=()=>{
 by('showDetails').onclick=()=>{
   if(!state.activeChat)return;
   renderRightPanel(state.activeChat);
-  by('rightPanel').showModal();
+  by('rightPanel').showModal();loadOlder(state.activeChat,'all');
 };
 by('closeDetails').onclick=()=>by('rightPanel').close();
 userSearch.addEventListener('input',()=>{

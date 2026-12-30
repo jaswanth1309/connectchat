@@ -36,6 +36,12 @@ Open [the local chat](http://127.0.0.1:4173/chat). The launcher builds a separat
 
 Set `CHAT_D1_ID` only for the verified preview database. Use an exact dedicated HTTPS origin for `CHAT_FRONTEND_ORIGIN`. The Worker expects secrets named `JWT_SECRET`, `BELL_VAPID_PUBLIC` and `BELL_VAPID_PRIVATE`. Do not reuse preview keys for production. To build a separate frontend preview, set `CHAT_API_ORIGIN` to the dedicated preview Worker origin and run `npm run preview:build`. The generated directory is `.preview/`. A private deployment with no route is deliberately unreachable from a browser.
 
+## Fast send and history
+
+Apply `0006_thread_sync.sql` before the Worker upgrade. The browser waits for the socket capability announcement before using the ordered send stream. A committed echo confirms each request. A dropped socket or missing confirmation falls back to HTTP using the same client UUID. The legacy history route remains available.
+
+The first sync loads 60 messages. Scrolling back fetches older pages of 160. Search and shared media can request the rest. A per-thread cursor tracks inserts, updates, reads and attachment expiry without copying message bodies. Unsend invalidates older cursors. The browser keeps the most recent active window in encrypted session storage. Its key comes from an authenticated session and stays in memory. Restores verify changes with the server before showing cached text. Guests skip disk caching.
+
 ## Live presence and attachment retention
 
 The web client sends a visibility update when the active conversation or foreground state changes. A four-second heartbeat restores subscriptions after hibernation. Only sockets currently viewing that peer receive status updates. A visible second tab keeps the account online. The HTTP fallback still checks last-seen privacy.

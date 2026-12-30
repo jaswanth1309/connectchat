@@ -11,6 +11,7 @@ import {
 	media,
 	read,
 	send,
+	syncThread,
 	uploadRoute,
 } from "./chat.ts";
 import {
@@ -113,6 +114,10 @@ async function route(req: Request, e: Env, ctx: ExecutionContext): Promise<Respo
 	}
 	if (p.startsWith("/auth/") && m === "POST") {
 		return auth(req, e, p);
+	}
+	if (p === "/messages/sync" && m === "POST") {
+		const session = await verifyAccess(e, req.headers.get("Authorization"));
+		return Response.json(await syncThread(e.DB, session, await body(req)));
 	}
 	if (p === "/messages" && m === "POST") {
 		const s = await verifyAccess(e, req.headers.get("Authorization"));

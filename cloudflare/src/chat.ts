@@ -72,6 +72,80 @@ export async function history(db: D1Database, me: string, peer: unknown) {
 		).all<Message>()
 	).results;
 }
+// Read the cursor and the rows from one snapshot. A changed or missing
+// window is replaced after an unsend or a gap larger than one delta.
+export async function syncThread(db: D1Database, session: Session, data: Data) {
+	const { user: me, sid } = session;
+	const { receiver: peer, cursor, beforeId } = data;
+	check(username(peer) && peer !== me);
+	const delta = cursor !== undefined;
+	check(!delta || cursor === 0 || id(cursor));
+	check(beforeId === undefined || (!delta && id(beforeId)));
+	const [a, b] = [me, peer].sort();
+	const pairArgs = [me, peer, peer, me];
+	const limit = delta ? 180 : beforeId ? 160 : 60;
+	// Merge two scans of chat_history in index order so the latest page
+	// does not sort the entire conversation before applying LIMIT.
+	const boundary = beforeId
+		? " AND (timestamp,id)<(SELECT timestamp,id FROM message WHERE id=? AND " + pair + ")"
+		: "";
+	const anchor = beforeId ? [beforeId, ...pairArgs] : [];
+	const direction = "SELECT " + cols + " FROM message WHERE sender=? AND receiver=?" + boundary;
+	const select = delta
+		? stmt(
+				db,
+				`SELECT ${cols} FROM message WHERE id IN (
+   SELECT mid FROM thread_change WHERE a=? AND b=? AND seq>? ORDER BY seq LIMIT ?
+ ) AND ${pair} ORDER BY timestamp,id`,
+				a,
+				b,
+				cursor,
+				limit + 1,
+				...pairArgs,
+			)
+		: stmt(
+				db,
+				`${direction} UNION ALL ${direction} ORDER BY timestamp DESC,id DESC LIMIT ?`,
+				me,
+				peer,
+				...anchor,
+				peer,
+				me,
+				...anchor,
+				limit + 1,
+			);
+	const [auth, clock, items] = await db.batch<Message & { head: number; reset: number }>([
+		stmt(
+			db,
+			"SELECT 1 AS ok FROM refresh_token WHERE id=? AND username=? AND expiry_date>?",
+			sid,
+			me,
+			now(),
+		),
+		stmt(
+			db,
+			`SELECT COALESCE((SELECT seq FROM thread_change WHERE a=? AND b=? ORDER BY seq DESC LIMIT 1),0) head,
+   COALESCE((SELECT seq FROM thread_change WHERE a=? AND b=? AND mid IS NULL),0) reset`,
+			a,
+			b,
+			a,
+			b,
+		),
+		select,
+	]);
+	check(auth.results.length === 1 && session.until > Date.now(), 401, "Please sign in again");
+	const { head, reset } = clock.results[0];
+	const more = items.results.length > limit;
+	if (delta && (more || cursor > head || cursor < reset)) {
+		return { reset: true };
+	}
+	const messages = items.results.slice(0, limit);
+	if (!delta) {
+		messages.reverse();
+	}
+	return { messages, cursor: head, more };
+}
+
 export async function read(db: D1Database, me: string, data: Data) {
 	const { sender, throughId } = data;
 	check(username(sender) && sender !== me && id(throughId));
@@ -151,6 +225,7 @@ export async function send(
 	session: Session,
 	data: Data,
 	ctx: Pick<ExecutionContext, "waitUntil">,
+	onCommit?: (message: Message) => void,
 ): Promise<Message> {
 	const { user: me, sid, until } = session,
 		db = env.DB;
@@ -199,8 +274,12 @@ export async function send(
 	);
 	if (saved) {
 		ctx.waitUntil(
-			Promise.allSettled([deliverText(db, saved), inbox(me).publish("messages", saved)]),
+			Promise.allSettled([
+				deliverText(db, saved),
+				onCommit ? undefined : inbox(me).publish("messages", saved),
+			]),
 		);
+		onCommit?.(saved);
 		return saved;
 	}
 	// Only replays and invalid sends need further reads. Check the session before
@@ -215,6 +294,7 @@ export async function send(
 			key,
 		);
 		if (prev) {
+			onCommit?.(prev);
 			return prev;
 		}
 	}
