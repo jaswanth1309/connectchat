@@ -620,8 +620,13 @@ function setTypingIndicator(user=null){
   if(user && user!==state.activeChat)return;
   clearTimeout(typingTimer);
   const row=by('typingRow'),atEnd=nearBottom();
-  if(user)by('typingName').textContent=displayNameFor(user);
+  if(user){
+    const name=displayNameFor(user);
+    renderAvatar(by('typingAvatar'),name);
+    by('typingName').textContent=name+' is typing';
+  }else by('typingName').textContent='';
   row.style.display=user?'flex':'none';
+  by('chatPane').classList.toggle('typing-active',!!user);
   if(atEnd)thread.scrollTop=thread.scrollHeight;
   if(user)typingTimer=setTimeout(()=>setTypingIndicator(),2300);
 }

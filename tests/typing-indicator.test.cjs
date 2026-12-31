@@ -6,19 +6,20 @@ function harness(top=700){
   const timers=new Map();
   const row={style:{get display(){return visible?'flex':'none'},set display(v){visible=v==='flex';scrollTop=Math.min(scrollTop,1000-(visible?275:300))}}};
   const thread={scrollHeight:1000,get clientHeight(){return visible?275:300},get scrollTop(){return scrollTop},set scrollTop(v){scrollTop=Math.min(v,1000-thread.clientHeight)}};
-  const state={activeChat:'Peer'},name={textContent:''};
-  const ctx=vm.createContext({thread,state,typingTimer:null,by:k=>k==='typingRow'?row:name,displayNameFor:u=>u==='Peer'?'Friend':u,
+  const state={activeChat:'Peer'},name={textContent:''},avatar={name:null},classes=new Set();
+  const pane={classList:{toggle:(key,on)=>on?classes.add(key):classes.delete(key)}};
+  const ctx=vm.createContext({thread,state,typingTimer:null,by:k=>({typingRow:row,typingName:name,typingAvatar:avatar,chatPane:pane})[k],renderAvatar:(el,n)=>el.name=n,displayNameFor:u=>u==='Peer'?'Friend':u,
     setTimeout:(fn,ms)=>{assert.equal(ms,2300);timers.set(++id,fn);return id},
     clearTimeout:key=>timers.delete(key)});
   vm.runInContext(source.slice(start,end),ctx);
-  return {row,thread,state,name,timers,call:(...args)=>ctx.setTypingIndicator(...args),timeout:()=>{const fn=[...timers.values()][0];fn()}};
+  return {row,thread,state,name,avatar,classes,timers,call:(...args)=>ctx.setTypingIndicator(...args),timeout:()=>{const fn=[...timers.values()][0];fn()}};
 }
 test('last message stays fully visible at the bottom when typing row appears and disappears',()=>{
   const t=harness();t.call('Peer');
-  assert.equal(t.row.style.display,'flex');assert.equal(t.name.textContent,'Friend');
+  assert.equal(t.row.style.display,'flex');assert.equal(t.name.textContent,'Friend is typing');assert.equal(t.avatar.name,'Friend');assert.ok(t.classes.has('typing-active'));
   assert.equal(t.thread.scrollTop+t.thread.clientHeight,t.thread.scrollHeight);
   t.timeout();
-  assert.equal(t.row.style.display,'none');assert.equal(t.thread.scrollTop+t.thread.clientHeight,t.thread.scrollHeight);
+  assert.equal(t.row.style.display,'none');assert.equal(t.name.textContent,'');assert.ok(!t.classes.has('typing-active'));assert.equal(t.thread.scrollTop+t.thread.clientHeight,t.thread.scrollHeight);
 });
 test('typing does not scroll a reader who is browsing older messages',()=>{
   const t=harness(180);t.call('Peer');assert.equal(t.thread.scrollTop,180);t.timeout();assert.equal(t.thread.scrollTop,180);

@@ -112,7 +112,7 @@ input,textarea{font-family:inherit;}
 </style>
 <link rel="icon" href="/logo.svg">
 <link rel="stylesheet" href="/landing.css">
-<link rel="stylesheet" href="/conversation.css?v=11">
+<link rel="stylesheet" href="/conversation.css?v=12">
 <meta name="description" content="ConnectChat by Jaswanth Ravilla. Chat in real time with private messaging, presence, voice notes and saved conversations.">
 </head>
 <body>
@@ -274,8 +274,9 @@ input,textarea{font-family:inherit;}
         </div>
         <div class="emoji-menu" id="emojiMenu" hidden></div>
       <div class="typing-row" id="typingRow" style="display:none;">
-        <span id="typingName"></span> is typing
-        <div class="typing-dots"><span></span><span></span><span></span></div>
+        <span class="avatar typing-avatar" id="typingAvatar" aria-hidden="true"></span>
+        <div class="typing-chip" aria-hidden="true"><div class="typing-dots"><span></span><span></span><span></span></div></div>
+        <span id="typingName" role="status"></span>
       </div>
 
         <div class="composer-box">
@@ -363,6 +364,6 @@ input,textarea{font-family:inherit;}
 
 <script src="/bell.js?v=2"></script>
 <script src="/bell-preferences.js?v=1"></script>
-<script src="/chat.js?v=15"></script>
+<script src="/chat.js?v=16"></script>
 </body>
 </html>

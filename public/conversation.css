@@ -204,7 +204,16 @@ html.light .in .quote{background:#eef4fb}
 .edit-remaining{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--text-2);font-weight:500}
 #cancelReply{font-size:24px;font-weight:400}
 .typing-row{flex:none;min-height:25px;gap:5px;font-size:13px;color:var(--text-2);padding-left:13px}
-#typingName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:55%}
+#chatPane.typing-active #messages{padding-bottom:0}
+#chatPane.typing-active .composer{padding-top:0}
+#chatPane.typing-active .typing-row{min-height:30px;line-height:1;gap:5px;padding-left:10px;opacity:.78;align-items:center}
+#chatPane.typing-active .msg-row:last-child{margin-bottom:0}
+.typing-avatar{--size:25px;border-radius:50%;font-size:12px;box-shadow:inset 0 0 0 1px #ffffff35}
+.typing-chip{display:flex;align-items:center;position:relative;background:rgba(78,112,175,.18);border:1px solid rgba(125,160,220,.15);border-radius:13px;padding:6px 8px}
+.typing-chip:before{content:"";position:absolute;width:5px;height:5px;transform:rotate(45deg);background:rgba(78,112,175,.18);border-left:1px solid rgba(125,160,220,.15);border-bottom:1px solid rgba(125,160,220,.15);left:-3px;top:7px}
+.typing-chip .typing-dots{gap:3px}
+.typing-chip .typing-dots span{width:4px;height:4px}
+#typingName{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 .typing-dots{gap:3px}
 .typing-dots span{width:4px;height:4px;border-radius:50%;background:var(--brand);animation:blink 1.2s infinite}
 .typing-dots span:nth-child(2){animation-delay:.2s}
