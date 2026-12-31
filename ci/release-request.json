@@ -1,5 +1,5 @@
 {
-  "mode": "preflight",
+  "mode": "deploy",
   "source_sha": "573ce68697555fdac001c1614874bc67ff7747c5",
-  "expected_live_version": null
+  "expected_live_version": "4d160bcd-4ba1-43cf-beeb-1c377d808ee7"
 }
