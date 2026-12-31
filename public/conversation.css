@@ -306,3 +306,26 @@ dialog::backdrop{background:#01051199}
 #uploadStatus:not([hidden]){display:flex;align-items:center;justify-content:space-between;padding:4px 8px;font-size:13px}
 #stopUpload{color:inherit;border:0;background:transparent;font:inherit;text-decoration:underline;cursor:pointer;padding:6px}
 #stopUpload:disabled{visibility:hidden}
+
+/* Branded session restore. No artificial wait; follows the existing app theme. */
+#startupScreen{
+ position:fixed;inset:0;display:grid;place-items:center;z-index:45;
+ background:var(--bg);color:var(--text);
+ padding:calc(24px + var(--edge-t)) calc(24px + var(--edge-r)) calc(24px + var(--edge-b)) calc(24px + var(--edge-l));
+}
+.startup-content{display:grid;justify-items:center;text-align:center;width:min(100%,320px)}
+.startup-logo{
+ width:124px;height:124px;display:grid;place-items:center;
+ background:radial-gradient(circle,rgba(54,115,255,.13),transparent 70%);
+}
+.startup-logo .connect-mark{width:92px;height:92px;margin:0;display:block}
+.startup-name{font-size:36px;line-height:1.2;font-weight:800;letter-spacing:-1.8px;margin:2px 0 38px}
+.startup-progress{height:3px;width:100px;border-radius:5px;background:var(--line);overflow:hidden}
+.startup-progress span{
+ display:block;height:100%;width:42%;border-radius:5px;background:var(--brand);
+ animation:startup-slide 1.45s ease-in-out infinite alternate;
+}
+@keyframes startup-slide{from{transform:translateX(-100%)}to{transform:translateX(238%)}}
+#startupStatus{margin:14px 0 0;font-size:13px;line-height:1.55;color:var(--text-2);min-height:2.8em}
+@media(prefers-reduced-motion:reduce){.startup-progress span{animation:none;transform:translateX(69%)}}
+@media(max-height:360px){.startup-logo{width:80px;height:80px}.startup-logo .connect-mark{width:64px;height:64px}.startup-name{font-size:28px;margin-bottom:22px}}

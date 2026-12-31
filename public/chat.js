@@ -375,23 +375,22 @@ async function boot(){
     enterApp();return;
   }
   if(old?.refreshToken || localStorage.getItem(rememberedKey) || path==='/chat'){
-    const progress=document.createElement('p');
-    progress.className='rp-empty';progress.style.marginTop='35vh';progress.textContent='Opening your chats…';
-    document.body.append(progress);
+    const splash=by('startupScreen'), status=by('startupStatus');
+    splash.hidden=false;status.textContent='Opening your chats…';
     try{
       let res=old?.refreshToken&&!localStorage.getItem(rememberedKey)
         ?await device('upgrade',{refreshToken:old.refreshToken}):await device('restore');
       if(res.ok){
         const data=await res.json();
         if(!data.me||!data.accessToken)throw Error();
-        progress.remove();unlockTab(data.cacheKey);state.me=data.me;state.accessToken=data.accessToken;enterApp();return;
+        unlockTab(data.cacheKey);state.me=data.me;state.accessToken=data.accessToken;enterApp();return;
       }
       if(res.status!==401)throw Error();
       sessionStorage.removeItem(sessionKey);localStorage.removeItem(rememberedKey);
-      clearTabCache();progress.remove();
+      clearTabCache();splash.hidden=true;
     }catch{
-      progress.textContent='Connection interrupted. Retrying…';
-      setTimeout(()=>{progress.remove();boot()},4500);return;
+      status.textContent='Connection interrupted. Retrying…';
+      setTimeout(boot,4500);return;
     }
   }
   if(!['/auth','/register','/chat'].includes(path)){
@@ -404,6 +403,7 @@ async function boot(){
 
 /* ---------------- ENTER APP ---------------- */
 function enterApp(){
+  by('startupScreen').hidden=true;
   saveSession();document.body.className='';
   by('home').hidden=true;by('authScreen').hidden=true;
   document.getElementById('authScreen').style.display='none';
