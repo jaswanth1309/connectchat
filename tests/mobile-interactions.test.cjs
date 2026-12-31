@@ -129,7 +129,7 @@ test('left swipe exposes timestamps, release hides them and never replies', () =
   const g = gesture();
   g.move(-100);
   assert.equal(g.captured(), 1);
-  assert.equal(g.thread.styles['--shift'], '72px');
+  assert.equal(g.thread.styles['--shift'], '79px');
   assert.equal(g.thread.styles['--shown'], '1');
   g.finish();
   assert.equal(g.thread.classList.contains('revealing'), false);

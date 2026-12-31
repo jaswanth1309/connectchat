@@ -35,13 +35,14 @@ function toast(msg, type){
   document.getElementById('toasts').appendChild(t);
   setTimeout(()=>{ t.style.opacity='0'; t.style.transition='opacity .3s'; setTimeout(()=>t.remove(),300); }, 3500);
 }
-const clockFormat=new Intl.DateTimeFormat([], {hour:'2-digit',minute:'2-digit'});
-const dateFormat=new Intl.DateTimeFormat([], {month:'short',day:'numeric',year:'numeric'});
+const clockFormat=new Intl.DateTimeFormat('en-US', {hour:'numeric',minute:'2-digit',hour12:true});
+const dateFormat=new Intl.DateTimeFormat('en-GB', {day:'numeric',month:'short',year:'numeric'});
 function fmtTime(iso){
   try{ return clockFormat.format(new Date(iso)); }catch(e){ return ''; }
 }
-function fmtDay(iso){
-  const d = new Date(iso), today = new Date();
+function fmtDay(iso,today=new Date()){
+  const d = new Date(iso);
+  if(!Number.isFinite(d.getTime()))return '';
   const isToday = d.toDateString() === today.toDateString();
   const yest = new Date(today); yest.setDate(yest.getDate()-1);
   if(isToday) return 'Today';
@@ -545,7 +546,7 @@ function formatLastSeen(iso,now=new Date()){
   const day=date.toDateString()===now.toDateString()?'today':
     date.toDateString()===yesterday.toDateString()?'yesterday':
     date.toLocaleDateString([], {day:'numeric',month:'short',...(date.getFullYear()!==now.getFullYear()?{year:'numeric'}:{})});
-  return 'Last seen '+day+' at '+date.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
+  return 'Last seen '+day+' at '+date.toLocaleTimeString('en-US', {hour:'numeric',minute:'2-digit',hour12:true});
 }
 function presenceFor(username){
   const peer=state.peerPresence;
@@ -613,6 +614,26 @@ function createRow(m,lookup,animate){
   return row;
 }
 function nearBottom(){return thread.scrollHeight-thread.scrollTop-thread.clientHeight<55}
+// Store the first message's timestamp on each date pill so the relative
+// labels can change at local midnight without reloading or moving messages.
+function setDateSeparator(sep,timestamp,now=new Date()){
+  sep.dataset.timestamp=timestamp;
+  const label=fmtDay(timestamp,now);
+  if(sep.firstChild.textContent!==label)sep.firstChild.textContent=label;
+}
+function newDateSeparator(){
+  const sep=document.createElement('div');sep.className='date-sep';
+  sep.append(document.createElement('span'));return sep;
+}
+let separatorDay=new Date().toDateString();
+function refreshDateSeparators(now=new Date()){
+  const current=now.toDateString();
+  if(current===separatorDay)return;
+  separatorDay=current;
+  for(const sep of thread.querySelectorAll('.date-sep[data-timestamp]')){
+    setDateSeparator(sep,sep.dataset.timestamp,now);
+  }
+}
 function renderMessages({animateId=null,goToEnd=false}={}){
   const user=state.activeChat;
   if(!user)return;
@@ -628,9 +649,11 @@ function renderMessages({animateId=null,goToEnd=false}={}){
   }
   const lookup=new Map(allMessages.map(m=>[m.id,m]));
   let day='',previous=null;
+  const now=new Date();
+  refreshDateSeparators(now);
   for(const m of msgs){
     let row=rows.get(m.id);
-    const date=fmtDay(m.timestamp);
+    const date=fmtDay(m.timestamp,now);
     if(!row){
       row=createRow(m,lookup,m.id===animateId);
       rows.set(m.id,row);
@@ -643,8 +666,8 @@ function renderMessages({animateId=null,goToEnd=false}={}){
     const prior=row.previousElementSibling;
     let sep=prior?.classList.contains('date-sep')?prior:null;
     if(day!==date){
-      if(!sep){sep=document.createElement('div');sep.className='date-sep';sep.append(document.createElement('span'));row.before(sep)}
-      if(sep.firstChild.textContent!==date)sep.firstChild.textContent=date;
+      if(!sep){sep=newDateSeparator();row.before(sep)}
+      setDateSeparator(sep,m.timestamp,now);
     }else sep?.remove();
     day=date;previous=row;
     if(m.sender===state.me)setTicks(row,m.status||'SENT');
@@ -661,10 +684,10 @@ function appendMessage(msg,history,incoming,confirmed=false){
   }
   const stick=!incoming || nearBottom();
   const waiting=thread.lastElementChild?.classList.contains('pending-row')?thread.querySelector('.pending-row'):null;
-  const day=fmtDay(msg.timestamp);
-  if(day!==fmtDay(history.at(-2).timestamp)){
-    const sep=document.createElement('div');sep.className='date-sep';
-    sep.append(document.createElement('span'));sep.firstChild.textContent=day;thread.insertBefore(sep,waiting);
+  const now=new Date();refreshDateSeparators(now);
+  const day=fmtDay(msg.timestamp,now);
+  if(day!==fmtDay(history.at(-2).timestamp,now)){
+    const sep=newDateSeparator();setDateSeparator(sep,msg.timestamp,now);thread.insertBefore(sep,waiting);
   }
   const source=msg.replyToId?history.find(m=>m.id===msg.replyToId):null;
   const row=createRow(msg,new Map(source?[[source.id,source]]:[]),!confirmed);
@@ -975,9 +998,9 @@ thread.addEventListener('pointermove',e=>{
     }
   }
   if(drag.direction===-1){
-    const offset=Math.max(0,Math.min(72,-dx));
+    const offset=Math.max(0,Math.min(79,-dx));
     thread.style.setProperty('--shift',offset+'px');
-    thread.style.setProperty('--shown',Math.max(0,(offset-13)/59));
+    thread.style.setProperty('--shown',Math.max(0,(offset-13)/66));
   }else{
     const amount=Math.max(0,Math.min(78,Math.min(60,dx)+Math.max(0,dx-60)*.2));
     drag.bubble.style.transform='translateX('+amount+'px)';
@@ -1619,10 +1642,11 @@ function connectWS(){
   };
 }
 setInterval(()=>{if(!state.wsConnected&&navigator.onLine)syncChats()},2500);
+setInterval(()=>{if(state.activeChat&&!document.hidden)refreshDateSeparators()},30000);
 document.addEventListener('visibilitychange',()=>{
   if(!state.me)return;
   changeView(state.activeChat);
-  if(!document.hidden){connectWS();syncChats();scheduleRead();pollPresence()}
+  if(!document.hidden){refreshDateSeparators();connectWS();syncChats();scheduleRead();pollPresence()}
 });
 window.addEventListener('offline',()=>{
   clearTimeout(reconnectTimer);

@@ -128,8 +128,9 @@ button.action{background:var(--primary);color:white;font-size:15px;font-weight:6
  padding:6px clamp(15px,4vw,42px) 12px;touch-action:pan-y pinch-zoom;scrollbar-width:thin;
 }
 .msg-row,.date-sep{flex:none}
-.date-sep{font-size:13px;font-weight:500;color:var(--text-2);text-align:center;margin:15px 0 20px}
-.msg-row{position:relative;display:flex;align-items:center;gap:5px;isolation:isolate;margin-bottom:12px}
+.date-sep{text-align:center;margin:12px 0 16px}
+.date-sep>span{display:inline-block;padding:5px 12px;border-radius:9px;background:var(--sidebar);border:1px solid var(--line);font-size:12px;line-height:1.3;font-weight:600;color:var(--text-2)}
+.msg-row{position:relative;display:flex;align-items:center;gap:5px;isolation:isolate;margin-bottom:9px}
 .msg-row.out{justify-content:flex-end}
 .msg-row:last-child{margin-bottom:0}
 .bubble{
@@ -155,10 +156,11 @@ button.action{background:var(--primary);color:white;font-size:15px;font-weight:6
 @keyframes readTick{50%{transform:scale(1.2)}}
 .msg-row time{
  position:absolute;right:0;font-size:11.5px;color:var(--text-2);font-weight:500;opacity:var(--shown);white-space:nowrap;
- font-variant-numeric:tabular-nums;pointer-events:none;transform:translateX(calc(72px - var(--shift)));
+ font-variant-numeric:tabular-nums;pointer-events:none;transform:translateX(calc(79px - var(--shift)));
  transition:opacity .15s ease,transform .18s ease-out;user-select:none;
 }
 #messages.revealing :is(.bubble,time){transition:none}
+#messages.revealing .bubble{max-width:min(78%,calc(100% - 88px),37rem)}
 #messages.revealing .reply-btn{visibility:hidden}
 #messages .in .bubble{transform:translateX(calc(-.12 * var(--shift)))}
 .msg-row.fresh{animation:arrive .18s ease}
