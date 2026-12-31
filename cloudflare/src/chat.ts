@@ -588,6 +588,56 @@ async function discard(env: Env, row: Upload) {
 	await stmt(env.DB, "UPDATE media_gc SET due_at=0 WHERE object_key=?", key).run();
 	await cleanup(env);
 }
+// A scheduled run also sweeps abandoned uploads, even when nobody sends a
+// new attachment. Claim a bounded batch so a concurrent finish or sweep
+// cannot discard the same upload. On transient R2 failure keep the row and
+// retry after the lease instead of forgetting its multipart upload handle.
+export async function expireUploads(env: Env) {
+	if (!env.MEDIA) return;
+	const cutoff = Date.now(),
+		lease = cutoff + 5 * 60_000;
+	const expired = await stmt(
+		env.DB,
+		`UPDATE media_upload SET busy_until=? WHERE id IN (
+		SELECT id FROM media_upload WHERE expires_at<=? AND busy_until<=?
+		ORDER BY expires_at LIMIT 4) RETURNING *`,
+		lease,
+		cutoff,
+		cutoff,
+	).all<Upload>();
+	await Promise.all(
+		expired.results.map(async (row) => {
+			const key = "media/" + row.id;
+			try {
+				await env.MEDIA.resumeMultipartUpload(key, row.upload_id).abort();
+			} catch (error) {
+				// An upload may already have been aborted by R2's lifecycle policy,
+				// or completed before a lost response. Only accept a known missing
+				// upload or a confirmed final object; transient failures retry.
+				if (
+					!/NoSuchUpload|specified multipart upload does not exist|multipart upload (?:does not exist|not found)/i.test(
+						String(error),
+					) &&
+					!(await env.MEDIA.head(key))
+				)
+					return;
+			}
+			await env.DB.batch([
+				stmt(
+					env.DB,
+					`INSERT INTO media_gc(object_key,due_at)
+				SELECT ?,0 WHERE EXISTS(SELECT 1 FROM media_upload WHERE id=? AND busy_until=?)
+				ON CONFLICT(object_key) DO UPDATE SET due_at=0`,
+					key,
+					row.id,
+					lease,
+				),
+				stmt(env.DB, "DELETE FROM media_upload WHERE id=? AND busy_until=?", row.id, lease),
+			]);
+		}),
+	);
+	if (expired.results.length) await cleanup(env);
+}
 async function startUpload(env: Env, me: string, req: Request) {
 	const { receiver, filename, mediaType, size, replyToId } = await body(req);
 	const reply = replyToId ?? null;
@@ -600,13 +650,7 @@ async function startUpload(env: Env, me: string, req: Request) {
 	);
 	check(typeof mediaType === "string" && types.has(mediaType), 415, "Unsupported file type");
 	await target(env.DB, me, receiver, reply);
-	const expired = await stmt(
-		env.DB,
-		"DELETE FROM media_upload WHERE id IN (SELECT id FROM media_upload WHERE expires_at<=? AND busy_until<=? LIMIT 4) RETURNING *",
-		Date.now(),
-		Date.now(),
-	).all<Upload>();
-	await Promise.all(expired.results.map((r) => discard(env, r)));
+	await expireUploads(env);
 	// R2 accepts at most 10,000 parts. Normal uploads only need an 8 MiB slice at a time.
 	const partSize = Math.max(8 * MiB, Math.ceil(size / 10_000));
 	const fileId = crypto.randomUUID(),
@@ -700,6 +744,18 @@ export async function uploadRoute(
 			400,
 			"Incorrect part length",
 		);
+		// Refresh the expiry before streaming so cleanup cannot claim a live part.
+		const at = Date.now();
+		const keep = await stmt(
+			db,
+			"UPDATE media_upload SET expires_at=? WHERE id=? AND sender=? AND expires_at>? AND busy_until<=?",
+			at + uploadLife,
+			fileId,
+			me,
+			at,
+			at,
+		).run();
+		check(keep.meta.changes === 1, 409, "Upload expired or finishing");
 		const part = await up.uploadPart(n, req.body);
 		await db.batch([
 			stmt(
@@ -733,10 +789,11 @@ export async function uploadRoute(
 	await target(db, me, row.receiver, row.reply_to_id);
 	const lock = await stmt(
 		db,
-		"UPDATE media_upload SET busy_until=? WHERE id=? AND sender=? AND busy_until<=?",
+		"UPDATE media_upload SET busy_until=? WHERE id=? AND sender=? AND busy_until<=? AND expires_at>?",
 		Date.now() + 3_600_000,
 		fileId,
 		me,
+		Date.now(),
 		Date.now(),
 	).run();
 	check(lock.meta.changes === 1, 409, "Finishing upload");

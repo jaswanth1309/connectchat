@@ -203,7 +203,7 @@ html.light .in .quote{background:#eef4fb}
 #editPreview{padding-left:9px;color:var(--accent);font-size:14px;font-weight:600}
 .edit-remaining{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--text-2);font-weight:500}
 #cancelReply{font-size:24px;font-weight:400}
-.typing-row{min-height:25px;gap:5px;font-size:13px;color:var(--text-2);padding-left:13px}
+.typing-row{flex:none;min-height:25px;gap:5px;font-size:13px;color:var(--text-2);padding-left:13px}
 #typingName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:55%}
 .typing-dots{gap:3px}
 .typing-dots span{width:4px;height:4px;border-radius:50%;background:var(--brand);animation:blink 1.2s infinite}

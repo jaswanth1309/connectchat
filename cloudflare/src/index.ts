@@ -7,6 +7,7 @@ import {
 	conversations,
 	download,
 	expireMedia,
+	expireUploads,
 	history,
 	media,
 	read,
@@ -227,7 +228,12 @@ async function route(req: Request, e: Env, ctx: ExecutionContext): Promise<Respo
 }
 export default {
 	async scheduled(_event: ScheduledController, e: Env): Promise<void> {
-		await expireMedia(e);
+		// Both sweeps must get a chance even if one storage operation fails.
+		try {
+			await expireMedia(e);
+		} finally {
+			await expireUploads(e);
+		}
 	},
 	async fetch(req: Request, e: Env, ctx: ExecutionContext): Promise<Response> {
 		const r = await route(req, e, ctx).catch(errResponse);

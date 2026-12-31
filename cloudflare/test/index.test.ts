@@ -1,8 +1,9 @@
-import { expireMedia } from "../src/chat.ts";
+import { expireMedia, expireUploads } from "../src/chat.ts";
 import { push } from "../src/bell.ts";
 import { base64url } from "jose";
 import { env, exports } from "cloudflare:workers";
-import { applyD1Migrations, reset } from "cloudflare:test";
+import { applyD1Migrations, reset, createScheduledController } from "cloudflare:test";
+import worker from "../src/index.ts";
 import type { D1Migration } from "cloudflare:test";
 import { vi, expect, it, beforeEach } from "vite-plus/test";
 import { allowed } from "../src/bell.ts";
@@ -741,4 +742,100 @@ it("confirms socket replays once per request and does not resend to the receiver
 		alice.close();
 		bob.close();
 	}
+});
+
+it("scheduled upload cleanup aborts abandoned parts but preserves active, busy and published files", async () => {
+	const a = (await signIn("Alpha")).token;
+	await signIn("Bravo");
+	const size = 5 * 1024 * 1024;
+	const abandoned = await start(a, size),
+		active = await start(a, size),
+		busy = await start(a, size),
+		sent = await start(a, size);
+	for (const u of [abandoned, active, busy, sent]) {
+		expect((await part(u.path, 1, a, new Uint8Array(size))).status).toBe(204);
+	}
+	expect((await api(sent.path + "/complete", "POST", {}, a)).status).toBe(200);
+	const abandonedId = abandoned.path.split("/").at(-1),
+		busyId = busy.path.split("/").at(-1);
+	await env.DB.prepare("UPDATE media_upload SET expires_at=0 WHERE id IN (?,?)")
+		.bind(abandonedId, busyId)
+		.run();
+	await env.DB.prepare("UPDATE media_upload SET busy_until=? WHERE id=?")
+		.bind(Date.now() + 60_000, busyId)
+		.run();
+	const raw = await env.DB.prepare("SELECT upload_id FROM media_upload WHERE id=?")
+		.bind(abandonedId)
+		.first<string>("upload_id");
+	await worker.scheduled(createScheduledController({ cron: "*/5 * * * *" }), env);
+	expect(
+		await env.DB.prepare("SELECT count(*) n FROM media_upload WHERE id=?")
+			.bind(abandonedId)
+			.first("n"),
+	).toBe(0);
+	expect(
+		await env.DB.prepare("SELECT count(*) n FROM media_upload_part WHERE file_id=?")
+			.bind(abandonedId)
+			.first("n"),
+	).toBe(0);
+	expect((await api(abandoned.path + "/complete", "POST", {}, a)).status).toBe(404);
+	expect(await env.DB.prepare("SELECT count(*) n FROM media_upload").first("n")).toBe(2);
+	expect((await api(sent.url, "GET", undefined, a)).status).toBe(200);
+	expect((await api(active.path + "/complete", "POST", {}, a)).status).toBe(200);
+	expect(raw).toBeTruthy();
+	await expect(
+		env.MEDIA.resumeMultipartUpload("media/" + abandonedId, raw!).uploadPart(
+			1,
+			new Uint8Array(size),
+		),
+	).rejects.toThrow();
+});
+it("retries transient upload abort failures without losing the upload handle", async () => {
+	const a = (await signIn("Alpha")).token;
+	await signIn("Bravo");
+	const u = await start(a, 5 * 1024 * 1024);
+	await env.DB.prepare("UPDATE media_upload SET expires_at=0").run();
+	const fail = vi.spyOn(env.MEDIA, "resumeMultipartUpload").mockImplementationOnce(
+		() =>
+			({
+				abort: async () => {
+					throw Error("temporary storage failure");
+				},
+			}) as unknown as R2MultipartUpload,
+	);
+	try {
+		await expireUploads(env);
+	} finally {
+		fail.mockRestore();
+	}
+	expect(await env.DB.prepare("SELECT count(*) n FROM media_upload").first("n")).toBe(1);
+	await env.DB.prepare("UPDATE media_upload SET busy_until=0").run();
+	await expireUploads(env);
+	expect(await env.DB.prepare("SELECT count(*) n FROM media_upload").first("n")).toBe(0);
+	expect((await api(u.path + "/complete", "POST", {}, a)).status).toBe(404);
+});
+
+it("cleans an already-aborted or finalized-but-unpublished expired upload", async () => {
+	const a = (await signIn("Alpha")).token;
+	await signIn("Bravo");
+	const size = 5 * 1024 * 1024,
+		abandoned = await start(a, size),
+		finalized = await start(a, size);
+	const id1 = abandoned.path.split("/").at(-1),
+		id2 = finalized.path.split("/").at(-1);
+	const upload1 = await env.DB.prepare("SELECT upload_id FROM media_upload WHERE id=?")
+		.bind(id1)
+		.first<string>("upload_id");
+	const upload2 = await env.DB.prepare("SELECT upload_id FROM media_upload WHERE id=?")
+		.bind(id2)
+		.first<string>("upload_id");
+	await env.MEDIA.resumeMultipartUpload("media/" + id1, upload1!).abort();
+	const up = env.MEDIA.resumeMultipartUpload("media/" + id2, upload2!);
+	const part = await up.uploadPart(1, new Uint8Array(size));
+	await up.complete([part]);
+	expect(await env.MEDIA.head("media/" + id2)).not.toBeNull();
+	await env.DB.prepare("UPDATE media_upload SET expires_at=0").run();
+	await expireUploads(env);
+	expect(await env.DB.prepare("SELECT count(*) n FROM media_upload").first("n")).toBe(0);
+	expect(await env.MEDIA.head("media/" + id2)).toBeNull();
 });

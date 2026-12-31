@@ -503,7 +503,7 @@ async function openChat(username, fromHistory=false){
     cancelDrag();dismissActions();finishEdit();hideExtras();chooseReply(null,false);
     by('findChat').setAttribute('aria-expanded','false');
     msgInput.value='';msgInput.style.height='auto';by('findText').value='';
-    by('inlineSearch').hidden=true;by('emojiMenu').hidden=true;by('typingRow').style.display='none';
+    by('inlineSearch').hidden=true;by('emojiMenu').hidden=true;setTypingIndicator();
     displayedUser=null;rows.clear();
   }
   state.activeChat=username;
@@ -571,7 +571,7 @@ function closeChat(fromHistory=false){
   if(!fromHistory){screenHistory.go('chats');return}
   msgInput.blur();
   cancelDrag();dismissActions();finishEdit();hideExtras();
-  changeView(null);chooseReply(null,false);displayedUser=null;rows.clear();thread.replaceChildren();
+  setTypingIndicator();changeView(null);chooseReply(null,false);displayedUser=null;rows.clear();thread.replaceChildren();
   document.getElementById('app').classList.remove('mobile-chat-open');state.activeChat=null;state.peerPresence=null;by('chatPane').style.display='none';by('emptyState').style.display='flex';renderChatList();
 };
 
@@ -614,6 +614,17 @@ function createRow(m,lookup,animate){
   return row;
 }
 function nearBottom(){return thread.scrollHeight-thread.scrollTop-thread.clientHeight<55}
+// Showing or hiding the typing row shrinks or grows the transcript. Capture
+// the bottom position before layout changes; never jump a reader's history.
+function setTypingIndicator(user=null){
+  if(user && user!==state.activeChat)return;
+  clearTimeout(typingTimer);
+  const row=by('typingRow'),atEnd=nearBottom();
+  if(user)by('typingName').textContent=displayNameFor(user);
+  row.style.display=user?'flex':'none';
+  if(atEnd)thread.scrollTop=thread.scrollHeight;
+  if(user)typingTimer=setTimeout(()=>setTypingIndicator(),2300);
+}
 // Store the first message's timestamp on each date pill so the relative
 // labels can change at local midnight without reloading or moving messages.
 function setDateSeparator(sep,timestamp,now=new Date()){
@@ -1321,7 +1332,7 @@ function messageArrived(msg){
   state.conversations.unshift(c);
   if(!listFrame)listFrame=requestAnimationFrame(()=>{listFrame=null;renderChatList()});
   if(open){
-    if(incoming)by('typingRow').style.display='none';
+    if(incoming)setTypingIndicator();
     appendMessage(msg,arr,incoming,confirmed);
   }
 }
@@ -1615,10 +1626,7 @@ function connectWS(){
         }else if(head.includes('subscription:sub-5')){
           applyChange(msg);
         }else if(head.includes('subscription:sub-2')){
-          if(msg.sender===state.activeChat){
-            by('typingName').textContent=msg.sender;by('typingRow').style.display='flex';
-            clearTimeout(typingTimer);typingTimer=setTimeout(()=>by('typingRow').style.display='none',2300);
-          }
+          if(msg.sender===state.activeChat)setTypingIndicator(msg.sender);
         }else if(head.includes('subscription:sub-1')){
           applyReceipt(msg);
         }else if(head.includes('subscription:sub-3')){
