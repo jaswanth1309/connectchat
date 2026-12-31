@@ -1,0 +1,68 @@
+name: Connect Chat - Build and controlled Worker release
+on:
+  push:
+    branches: [cloudflare/connectchat-ci]
+    paths: [ci/release-request.json, ci/cloudflare-release.py, .github/workflows/cloudflare-release.yml]
+permissions:
+  contents: read
+concurrency:
+  group: connectchat-cloudflare-release
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'jaswanth1309/connectchat' && github.ref == 'refs/heads/cloudflare/connectchat-ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Check exact approved source and test without cloud credentials
+        run: |
+          set -euo pipefail
+          source_sha="$(jq -er '.source_sha' ci/release-request.json)"
+          [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+          git clone --quiet --branch cloudflare/connectchat-preview --single-branch https://github.com/jaswanth1309/connectchat.git source
+          git -C source merge-base --is-ancestor "$source_sha" origin/cloudflare/connectchat-preview
+          git -C source checkout --quiet --detach "$source_sha"
+          [[ "$(git -C source rev-parse HEAD)" == "$source_sha" ]]
+          (
+            cd source/cloudflare
+            npm ci --ignore-scripts --no-audit --no-fund
+            npm test -- --run
+            npm run build
+          )
+          (cd source && node --test tests/*.test.cjs)
+          mkdir release-bundle
+          output=source/cloudflare/.cloudflare/output/v1/workers/default
+          cp "$output/bundle/index.js" "$output/worker.config.json" release-bundle/
+          printf '%s\n' "$source_sha" > release-bundle/source.sha
+          git -C source rev-parse HEAD:cloudflare/migrations > release-bundle/migrations.sha
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: connectchat-worker
+          path: release-bundle
+          retention-days: 1
+          if-no-files-found: error
+  controlled-release:
+    needs: build
+    if: github.repository == 'jaswanth1309/connectchat' && github.ref == 'refs/heads/cloudflare/connectchat-ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: connectchat-cloudflare
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: connectchat-worker
+          path: release-bundle
+      - name: Read-only preflight or explicit code-only deployment
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: python3 ci/cloudflare-release.py
