@@ -123,7 +123,7 @@ button.action{background:var(--primary);color:white;font-size:15px;font-weight:6
 #inlineSearch{background:var(--sidebar);padding:0 14px 10px}
 #findText{font:inherit;border-radius:14px;padding:12px 15px;border-color:var(--line)}
 #messages{
- --shift:0px;--shown:0;display:flex;flex-direction:column;flex:1;min-height:0;position:relative;
+ --shift:0px;--shown:0;--time-gutter:79px;display:flex;flex-direction:column;flex:1;min-height:0;position:relative;
  overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;overflow-anchor:none;scroll-padding-block:20px;
  padding:6px clamp(15px,4vw,42px) 12px;touch-action:pan-y pinch-zoom;scrollbar-width:thin;
 }
@@ -134,7 +134,7 @@ button.action{background:var(--primary);color:white;font-size:15px;font-weight:6
 .msg-row.out{justify-content:flex-end}
 .msg-row:last-child{margin-bottom:0}
 .bubble{
- position:relative;min-width:0;max-width:min(78%,37rem);padding:10px 15px;border-radius:19px 19px 19px 5px;
+ position:relative;min-width:0;max-width:min(78%,calc(100% - var(--time-gutter)),37rem);padding:10px 15px;border-radius:19px 19px 19px 5px;
  background:var(--card);color:var(--text);box-shadow:inset 0 0 0 1px var(--line);font-size:16px;line-height:1.38;
  font-weight:450;overflow-wrap:anywhere;touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none;
  -webkit-touch-callout:none;transition:transform .18s ease-out,box-shadow .18s;cursor:default;
@@ -155,14 +155,12 @@ button.action{background:var(--primary);color:white;font-size:15px;font-weight:6
 .ticks.changed svg{animation:readTick .24s ease-out}
 @keyframes readTick{50%{transform:scale(1.2)}}
 .msg-row time{
- position:absolute;right:0;font-size:11.5px;color:var(--text-2);font-weight:500;opacity:var(--shown);white-space:nowrap;
- font-variant-numeric:tabular-nums;pointer-events:none;transform:translateX(calc(79px - var(--shift)));
+ position:absolute;right:0;top:50%;width:calc(var(--time-gutter) - 10px);text-align:right;font-size:11.5px;line-height:1.2;color:var(--text-2);font-weight:500;opacity:var(--shown);white-space:nowrap;
+ font-variant-numeric:tabular-nums;pointer-events:none;transform:translate(calc(var(--time-gutter) - var(--shift)),-50%);
  transition:opacity .15s ease,transform .18s ease-out;user-select:none;
 }
 #messages.revealing :is(.bubble,time){transition:none}
-#messages.revealing .bubble{max-width:min(78%,calc(100% - 88px),37rem)}
 #messages.revealing .reply-btn{visibility:hidden}
-#messages .in .bubble{transform:translateX(calc(-.12 * var(--shift)))}
 .msg-row.fresh{animation:arrive .18s ease}
 @keyframes arrive{from{transform:translateY(6px);opacity:.3}to{transform:none}}
 .msg-row.flash .bubble{box-shadow:0 0 0 3px var(--brand)}
@@ -245,7 +243,7 @@ dialog::backdrop{background:#01051199}
  .chat-header-name{font-size:18px}
  #headerAvatar{--size:clamp(38px,11.7vw,45px)}
  #messages{padding-inline:4%}
- .msg-row .bubble{max-width:calc(100% - 63px)}
+ .msg-row .bubble{max-width:calc(100% - var(--time-gutter))}
  #messageActions{margin:auto auto calc(var(--edge-b) + 12px)}
  .composer-inner{gap:6px}
 }
